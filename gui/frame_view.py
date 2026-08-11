@@ -1,0 +1,230 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum, auto
+
+import numpy as np
+from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QPainter,
+    QPen,
+    QPolygonF,
+)
+from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
+
+from model.ctu import CTU
+from model.cu import CU
+from model.picture import Picture
+from model.pu import PU
+from model.tu import TU
+
+
+class OverlayMode(Enum):
+    NONE = auto()
+    CTU = auto()
+    CU = auto()
+    PU = auto()
+    TU = auto()
+
+
+_OVERLAY_COLORS = {
+    OverlayMode.CTU: QColor(0, 255, 0, 200),
+    OverlayMode.CU: QColor(0, 180, 255, 200),
+    OverlayMode.PU: QColor(255, 180, 0, 200),
+    OverlayMode.TU: QColor(255, 80, 255, 200),
+}
+
+_SELECTION_PEN = QPen(QColor(255, 0, 0, 255), 2)
+_MV_PEN = QPen(QColor(255, 255, 0, 220), 1)
+
+
+class FrameScene(QGraphicsScene):
+    """Custom scene that renders the decoded picture and overlays."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._picture: Picture | None = None
+        self._rgb: np.ndarray | None = None
+        self._overlay_mode = OverlayMode.NONE
+        self._show_motion_vectors = False
+        self._selected_rect: QRectF | None = None
+
+    def set_picture(self, picture: Picture, rgb: np.ndarray) -> None:
+        self._picture = picture
+        self._rgb = rgb
+        self.invalidate()
+
+    def set_overlay_mode(self, mode: OverlayMode) -> None:
+        self._overlay_mode = mode
+        self.invalidate()
+
+    def set_show_motion_vectors(self, show: bool) -> None:
+        self._show_motion_vectors = show
+        self.invalidate()
+
+    def set_selected_rect(self, rect: QRectF | None) -> None:
+        self._selected_rect = rect
+        self.invalidate()
+
+    def drawBackground(self, painter: QPainter, rect: QRectF) -> None:
+        if self._rgb is None:
+            painter.fillRect(rect, QColor(30, 30, 30))
+            return
+
+        h, w = self._rgb.shape[:2]
+        qimage = QImage(
+            self._rgb.data, w, h, w * 3, QImage.Format.Format_RGB888
+        )
+        painter.drawImage(QRectF(0, 0, w, h), qimage)
+
+    def drawForeground(self, painter: QPainter, rect: QRectF) -> None:
+        if self._picture is None:
+            return
+
+        if self._overlay_mode != OverlayMode.NONE:
+            self._draw_overlays(painter)
+
+        if self._show_motion_vectors:
+            self._draw_motion_vectors(painter)
+
+        if self._selected_rect is not None:
+            painter.setPen(_SELECTION_PEN)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(self._selected_rect)
+
+    def _draw_overlays(self, painter: QPainter) -> None:
+        color = _OVERLAY_COLORS.get(self._overlay_mode, QColor(255, 255, 255))
+        pen = QPen(color, 1)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        for ctu in self._picture.ctus:
+            if self._overlay_mode == OverlayMode.CTU:
+                painter.drawRect(ctu.x, ctu.y, ctu.width, ctu.height)
+            else:
+                for cu in ctu.cus:
+                    self._draw_cu(painter, cu)
+
+    def _draw_cu(self, painter: QPainter, cu: CU) -> None:
+        if self._overlay_mode == OverlayMode.CU:
+            painter.drawRect(cu.x, cu.y, cu.width, cu.height)
+        elif self._overlay_mode == OverlayMode.PU:
+            for pu in cu.pus:
+                painter.drawRect(pu.x, pu.y, pu.width, pu.height)
+        elif self._overlay_mode == OverlayMode.TU:
+            for tu in cu.tus:
+                painter.drawRect(tu.x, tu.y, tu.width, tu.height)
+
+        for child in cu.children:
+            self._draw_cu(painter, child)
+
+    def _draw_motion_vectors(self, painter: QPainter) -> None:
+        if self._picture is None:
+            return
+        painter.setPen(_MV_PEN)
+        for ctu in self._picture.ctus:
+            for cu in ctu.cus:
+                self._draw_cu_mvs(painter, cu)
+
+    def _draw_cu_mvs(self, painter: QPainter, cu: CU) -> None:
+        for pu in cu.pus:
+            if pu.mv_l0 is not None:
+                self._draw_mv(
+                    painter,
+                    pu.x + pu.width / 2,
+                    pu.y + pu.height / 2,
+                    pu.mv_l0.x_pixels,
+                    pu.mv_l0.y_pixels,
+                )
+            if pu.mv_l1 is not None:
+                self._draw_mv(
+                    painter,
+                    pu.x + pu.width / 2,
+                    pu.y + pu.height / 2,
+                    pu.mv_l1.x_pixels,
+                    pu.mv_l1.y_pixels,
+                )
+        for child in cu.children:
+            self._draw_cu_mvs(painter, child)
+
+    @staticmethod
+    def _draw_mv(
+        painter: QPainter,
+        cx: float, cy: float, dx: float, dy: float
+    ) -> None:
+        ex = cx + dx
+        ey = cy + dy
+        painter.drawLine(int(cx), int(cy), int(ex), int(ey))
+
+        angle = np.arctan2(dy, dx)
+        arrow_len = 4.0
+        a1 = angle + np.pi - 0.4
+        a2 = angle + np.pi + 0.4
+        poly = QPolygonF()
+        poly.append(ex + arrow_len * np.cos(a1), ey + arrow_len * np.sin(a1))
+        poly.append(ex, ey)
+        poly.append(ex + arrow_len * np.cos(a2), ey + arrow_len * np.sin(a2))
+        painter.drawPolyline(poly)
+
+
+class FrameView(QGraphicsView):
+    """Custom QGraphicsView for decoded frame display with overlays.
+
+    Supports zoom (wheel), pan (drag), and block selection (click).
+    """
+
+    blockSelected = pyqtSignal(int, int)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._scene = FrameScene(self)
+        self.setScene(self._scene)
+
+        self.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
+        self.setTransformationAnchor(
+            QGraphicsView.ViewportAnchor.AnchorUnderMouse
+        )
+
+        self._zoom = 1.0
+        self._select_level = "AUTO"
+
+    def set_picture(self, picture: Picture, rgb: np.ndarray) -> None:
+        self._scene.set_picture(picture, rgb)
+        self.fitInView(
+            QRectF(0, 0, picture.width, picture.height),
+            Qt.AspectRatioMode.KeepAspectRatio,
+        )
+
+    def set_overlay_mode(self, mode: OverlayMode) -> None:
+        self._scene.set_overlay_mode(mode)
+
+    def set_show_motion_vectors(self, show: bool) -> None:
+        self._scene.set_show_motion_vectors(show)
+
+    def set_select_level(self, level: str) -> None:
+        self._select_level = level
+
+    def highlight_block(self, x: int, y: int, w: int, h: int) -> None:
+        self._scene.set_selected_rect(QRectF(x, y, w, h))
+
+    def wheelEvent(self, event) -> None:
+        factor = 1.15
+        if event.angleDelta().y() > 0:
+            self._zoom *= factor
+        else:
+            self._zoom /= factor
+        self._zoom = max(0.1, min(self._zoom, 50.0))
+        self.setTransform(
+            self.transform()
+            .scale(self._zoom, self._zoom)
+        )
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = self.mapToScene(event.position().toPoint())
+            self.blockSelected.emit(int(pos.x()), int(pos.y()))
+        super().mousePressEvent(event)

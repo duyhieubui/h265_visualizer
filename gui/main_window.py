@@ -3,11 +3,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction
+from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget,
     QFileDialog,
-    QGraphicsView,
     QMainWindow,
     QStatusBar,
     QTabWidget,
@@ -17,8 +16,12 @@ from PyQt6.QtWidgets import (
 )
 
 from backend.bitstream_parser import parse_bitstream
+from backend.dummy_hierarchy import generate_dummy_picture
+from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
 from model.bitstream import Bitstream
+from model.picture import Picture
+from rendering.yuv_renderer import yuv420_to_rgb
 
 
 class MainWindow(QMainWindow):
@@ -30,6 +33,9 @@ class MainWindow(QMainWindow):
         self._bitstream_path: Path | None = None
         self._trace_path: Path | None = None
         self._bitstream: Bitstream | None = None
+        self._picture: Picture | None = None
+        self._overlay_mode = OverlayMode.NONE
+        self._show_mv = False
 
         self._build_menu()
         self._build_central()
@@ -59,6 +65,12 @@ class MainWindow(QMainWindow):
 
         file_menu.addSeparator()
 
+        load_dummy = QAction("Load Dummy Picture", self)
+        load_dummy.triggered.connect(self._on_load_dummy)
+        file_menu.addAction(load_dummy)
+
+        file_menu.addSeparator()
+
         close = QAction("Close", self)
         close.triggered.connect(self._on_close_files)
         file_menu.addAction(close)
@@ -67,12 +79,19 @@ class MainWindow(QMainWindow):
         exit_act.triggered.connect(self.close)
         file_menu.addAction(exit_act)
 
+        view_menu = menubar.addMenu("&View")
+        for mode in OverlayMode:
+            act = QAction(mode.name, self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked, m=mode: self._set_overlay(m))
+            view_menu.addAction(act)
+
     def _build_central(self) -> None:
-        self.frame_view = QGraphicsView()
+        self.frame_view = FrameView()
+        self.frame_view.blockSelected.connect(self._on_block_selected)
         self.setCentralWidget(self.frame_view)
 
     def _build_docks(self) -> None:
-        # Left: NAL / coding tree
         self.nal_tree_model = NalTreeModel(self)
         self.nal_tree = QTreeView()
         self.nal_tree.setModel(self.nal_tree_model)
@@ -91,7 +110,6 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left_dock)
 
-        # Right: inspector tabs
         self.inspector = QTabWidget()
         self.inspector.addTab(QWidget(), "Syntax")
         self.inspector.addTab(QWidget(), "Prediction")
@@ -115,14 +133,67 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
 
+        group = QActionGroup(self)
+        group.setExclusive(True)
+
+        for mode in [
+            OverlayMode.NONE,
+            OverlayMode.CTU,
+            OverlayMode.CU,
+            OverlayMode.PU,
+            OverlayMode.TU,
+        ]:
+            act = QAction(mode.name, self)
+            act.setCheckable(True)
+            act.setChecked(mode == OverlayMode.NONE)
+            act.triggered.connect(lambda checked, m=mode: self._set_overlay(m))
+            group.addAction(act)
+            toolbar.addAction(act)
+
+        toolbar.addSeparator()
+
+        mv_act = QAction("MV", self)
+        mv_act.setCheckable(True)
+        mv_act.triggered.connect(self._toggle_mv)
+        toolbar.addAction(mv_act)
+
     def _build_statusbar(self) -> None:
         self.status = QStatusBar()
         self.setStatusBar(self.status)
         self.status.showMessage("No file loaded")
 
     # ------------------------------------------------------------------ #
-    # NAL tree selection
+    # Overlay / view controls
     # ------------------------------------------------------------------ #
+    def _set_overlay(self, mode: OverlayMode) -> None:
+        self._overlay_mode = mode
+        self.frame_view.set_overlay_mode(mode)
+
+    def _toggle_mv(self, checked: bool) -> None:
+        self._show_mv = checked
+        self.frame_view.set_show_motion_vectors(checked)
+
+    # ------------------------------------------------------------------ #
+    # Block selection
+    # ------------------------------------------------------------------ #
+    def _on_block_selected(self, x: int, y: int) -> None:
+        if self._picture is None:
+            return
+        block = self._picture.find_block(x, y, level="AUTO")
+        if block is None:
+            return
+
+        bx = getattr(block, "x", 0)
+        by = getattr(block, "y", 0)
+        bw = getattr(block, "width", 0)
+        bh = getattr(block, "height", 0)
+        self.frame_view.highlight_block(bx, by, bw, bh)
+
+        btype = type(block).__name__
+        self.status.showMessage(
+            f"Selected {btype} at ({bx}, {by}) size {bw}x{bh}"
+        )
+
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()
         if not indexes:
@@ -134,6 +205,26 @@ class MainWindow(QMainWindow):
                 f"{nal.nal_type_name} | offset=0x{nal.offset:08X} "
                 f"size={nal.size} tid={nal.temporal_id}"
             )
+
+    # ------------------------------------------------------------------ #
+    # Picture loading
+    # ------------------------------------------------------------------ #
+    def _on_load_dummy(self) -> None:
+        pic = generate_dummy_picture(128, 128, ctu_size=64, poc=0, slice_type="B")
+        self._load_picture(pic)
+        self.status.showMessage("Loaded dummy picture (128x128, B slice)")
+
+    def _load_picture(self, picture: Picture) -> None:
+        self._picture = picture
+        rgb = yuv420_to_rgb(
+            picture.reconstructed_y,
+            picture.reconstructed_cb,
+            picture.reconstructed_cr,
+            bit_depth=picture.bit_depth,
+        )
+        self.frame_view.set_picture(picture, rgb)
+        self.frame_view.set_overlay_mode(self._overlay_mode)
+        self.frame_view.set_show_motion_vectors(self._show_mv)
 
     # ------------------------------------------------------------------ #
     # File operations
@@ -190,6 +281,7 @@ class MainWindow(QMainWindow):
         self._bitstream_path = None
         self._trace_path = None
         self._bitstream = None
+        self._picture = None
         self.nal_tree_model.clear()
         self.nal_tree_model.setHorizontalHeaderLabels(
             ["NAL Unit", "Type", "Offset", "Size"]
