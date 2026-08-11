@@ -19,8 +19,14 @@ from backend.bitstream_parser import parse_bitstream
 from backend.dummy_hierarchy import generate_dummy_picture
 from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
+from gui.syntax_view import SyntaxPanel
+from gui.timeline import FrameNavigator
 from model.bitstream import Bitstream
+from model.ctu import CTU
+from model.cu import CU
 from model.picture import Picture
+from model.pu import PU
+from model.tu import TU
 from rendering.yuv_renderer import yuv420_to_rgb
 
 
@@ -110,8 +116,10 @@ class MainWindow(QMainWindow):
         )
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left_dock)
 
+        self.syntax_panel = SyntaxPanel()
+
         self.inspector = QTabWidget()
-        self.inspector.addTab(QWidget(), "Syntax")
+        self.inspector.addTab(self.syntax_panel, "Syntax")
         self.inspector.addTab(QWidget(), "Prediction")
         self.inspector.addTab(QWidget(), "Transform")
         self.inspector.addTab(QWidget(), "Coefficients")
@@ -157,6 +165,11 @@ class MainWindow(QMainWindow):
         mv_act.triggered.connect(self._toggle_mv)
         toolbar.addAction(mv_act)
 
+        self.navigator = FrameNavigator()
+        self.navigator.frameChanged.connect(self._on_frame_changed)
+        self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.navigator)
+
     def _build_statusbar(self) -> None:
         self.status = QStatusBar()
         self.setStatusBar(self.status)
@@ -194,6 +207,15 @@ class MainWindow(QMainWindow):
             f"Selected {btype} at ({bx}, {by}) size {bw}x{bh}"
         )
 
+        if isinstance(block, CTU):
+            self.syntax_panel.show_ctu(block)
+        elif isinstance(block, CU):
+            self.syntax_panel.show_cu(block)
+        elif isinstance(block, PU):
+            self.syntax_panel.show_pu(block)
+        elif isinstance(block, TU):
+            self.syntax_panel.show_tu(block)
+
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()
         if not indexes:
@@ -206,12 +228,17 @@ class MainWindow(QMainWindow):
                 f"size={nal.size} tid={nal.temporal_id}"
             )
 
+    def _on_frame_changed(self, index: int) -> None:
+        self.status.showMessage(f"Frame {index}")
+
     # ------------------------------------------------------------------ #
     # Picture loading
     # ------------------------------------------------------------------ #
     def _on_load_dummy(self) -> None:
         pic = generate_dummy_picture(128, 128, ctu_size=64, poc=0, slice_type="B")
         self._load_picture(pic)
+        self.navigator.set_frame_count(1)
+        self.navigator.set_current_frame(0)
         self.status.showMessage("Loaded dummy picture (128x128, B slice)")
 
     def _load_picture(self, picture: Picture) -> None:
@@ -286,6 +313,8 @@ class MainWindow(QMainWindow):
         self.nal_tree_model.setHorizontalHeaderLabels(
             ["NAL Unit", "Type", "Offset", "Size"]
         )
+        self.navigator.set_frame_count(0)
+        self.syntax_panel.show_empty()
         self._update_status()
 
     def _update_status(self) -> None:
