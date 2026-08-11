@@ -1,0 +1,13 @@
+.venv/
+build/
+tmp/
+output/
+traces/
+logs/
+test_output/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.yuv
+*.hmtrace
