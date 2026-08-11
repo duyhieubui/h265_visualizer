@@ -1,0 +1,193 @@
+"""Tests for HM trace schema conversion and backend abstraction."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from backend.dummy_hierarchy import generate_dummy_picture
+from backend.hm_trace import (
+    SCHEMA_VERSION,
+    ModeCandidate,
+    ctu_to_trace_dict,
+    cu_to_trace_dict,
+    picture_to_trace_dict,
+    pu_to_trace_dict,
+    trace_dict_to_ctu,
+    trace_dict_to_cu,
+    trace_dict_to_picture,
+    trace_dict_to_pu,
+    trace_dict_to_tu,
+    tu_to_trace_dict,
+)
+from model.ctu import CTU
+from model.cu import CU
+from model.data_source import DataSource
+from model.motion_vector import MotionVector
+from model.picture import Picture
+from model.pu import PU
+from model.tu import TU
+
+
+class TestSchemaVersion:
+    def test_version_is_positive_int(self):
+        assert isinstance(SCHEMA_VERSION, int)
+        assert SCHEMA_VERSION > 0
+
+
+class TestCuRoundtrip:
+    def test_simple_cu(self):
+        cu = CU(
+            x=0, y=0, width=32, height=32,
+            depth=1, qp=27, pred_mode="INTRA",
+            pus=[PU(x=0, y=0, width=32, height=32, pred_mode="INTRA", intra_luma_mode=26)],
+            tus=[TU(x=0, y=0, width=32, height=32, cbf_y=1)],
+        )
+        d = cu_to_trace_dict(cu)
+        assert d["x"] == 0
+        assert d["width"] == 32
+        assert d["pred_mode"] == "INTRA"
+        assert len(d["pus"]) == 1
+        assert len(d["tus"]) == 1
+
+        cu2 = trace_dict_to_cu(d)
+        assert cu2.x == cu.x
+        assert cu2.width == cu.width
+        assert cu2.pred_mode == cu.pred_mode
+        assert len(cu2.pus) == 1
+        assert len(cu2.tus) == 1
+
+    def test_cu_with_children(self):
+        parent = CU(x=0, y=0, width=64, height=64, depth=0, qp=26, pred_mode="INTER")
+        child = CU(x=0, y=0, width=32, height=32, depth=1, qp=27, pred_mode="INTRA")
+        parent.children.append(child)
+
+        d = cu_to_trace_dict(parent)
+        assert len(d["children"]) == 1
+
+        parent2 = trace_dict_to_cu(d)
+        assert len(parent2.children) == 1
+        assert parent2.children[0].x == 0
+        assert parent2.children[0].depth == 1
+
+
+class TestPuRoundtrip:
+    def test_inter_pu_with_mv(self):
+        pu = PU(
+            x=32, y=0, width=32, height=32,
+            pred_mode="INTER",
+            inter_dir=1,
+            ref_idx_l0=0,
+            mv_l0=MotionVector(x_qpel=-8, y_qpel=4),
+        )
+        d = pu_to_trace_dict(pu)
+        assert d["mv_l0"] == {"x_qpel": -8, "y_qpel": 4}
+
+        pu2 = trace_dict_to_pu(d)
+        assert pu2.mv_l0 is not None
+        assert pu2.mv_l0.x_qpel == -8
+        assert pu2.mv_l0.y_qpel == 4
+        assert pu2.inter_dir == 1
+
+    def test_intra_pu(self):
+        pu = PU(
+            x=0, y=0, width=16, height=16,
+            pred_mode="INTRA",
+            intra_luma_mode=26,
+            intra_chroma_mode=68,
+        )
+        d = pu_to_trace_dict(pu)
+        assert d["mv_l0"] is None
+        assert d["intra_luma_mode"] == 26
+
+        pu2 = trace_dict_to_pu(d)
+        assert pu2.mv_l0 is None
+        assert pu2.intra_luma_mode == 26
+
+
+class TestTuRoundtrip:
+    def test_tu_with_coefficients(self):
+        coeff = np.array([[1, 2], [3, 4]], dtype=np.int32)
+        tu = TU(
+            x=0, y=0, width=4, height=4,
+            cbf_y=1, coeff_y=coeff,
+        )
+        d = tu_to_trace_dict(tu)
+        assert d["cbf_y"] == 1
+
+        tu2 = trace_dict_to_tu(d)
+        assert tu2.cbf_y == 1
+        assert np.array_equal(tu2.coeff_y, coeff)
+
+
+class TestPictureRoundtrip:
+    def test_dummy_picture_roundtrip(self):
+        pic = generate_dummy_picture(64, 64, ctu_size=64, poc=5, slice_type="P")
+        d = picture_to_trace_dict(pic)
+
+        assert d["poc"] == 5
+        assert d["slice_type"] == "P"
+        assert len(d["ctus"]) == 1
+
+        pic2 = trace_dict_to_picture(d)
+        assert pic2.poc == 5
+        assert pic2.slice_type == "P"
+        assert len(pic2.ctus) == 1
+        assert pic2.source == DataSource.DECODER_TRACE
+
+    def test_picture_with_yuv(self):
+        pic = generate_dummy_picture(64, 64, ctu_size=64)
+        d = picture_to_trace_dict(pic)
+        assert d["reconstructed_y"] is not None
+
+        pic2 = trace_dict_to_picture(d)
+        assert pic2.reconstructed_y is not None
+        assert np.array_equal(pic2.reconstructed_y, pic.reconstructed_y)
+
+
+class TestModeCandidate:
+    def test_roundtrip(self):
+        mc = ModeCandidate(
+            candidate_type="Inter",
+            partition_mode="2Nx2N",
+            bits=1042,
+            distortion=31480,
+            rd_cost=34753.5,
+            selected_flag=False,
+        )
+        d = mc.to_trace_dict()
+        assert d["candidate_type"] == "Inter"
+        assert d["bits"] == 1042
+
+        mc2 = ModeCandidate.from_trace_dict(d)
+        assert mc2.candidate_type == "Inter"
+        assert mc2.bits == 1042
+        assert mc2.rd_cost == 34753.5
+
+    def test_with_mv(self):
+        mc = ModeCandidate(
+            candidate_type="Inter",
+            mv=MotionVector(x_qpel=12, y_qpel=-4),
+            ref_idx=1,
+        )
+        d = mc.to_trace_dict()
+        assert d["mv"] == {"x_qpel": 12, "y_qpel": -4}
+
+        mc2 = ModeCandidate.from_trace_dict(d)
+        assert mc2.mv is not None
+        assert mc2.mv.x_qpel == 12
+        assert mc2.ref_idx == 1
+
+
+class TestBackendAbstraction:
+    def test_codec_backend_is_abstract(self):
+        from backend.base import CodecBackend
+
+        with pytest.raises(TypeError):
+            CodecBackend()
+
+    def test_trace_backend_is_abstract(self):
+        from backend.base import TraceBackend
+
+        with pytest.raises(TypeError):
+            TraceBackend()

@@ -1,0 +1,177 @@
+"""HM decoder backend.
+
+Wraps the HM decoder executable as a subprocess and reads decoded YUV + trace.
+Never exposes HM internals to the GUI — only returns generic Picture objects.
+
+The HM decoder is invoked as an external process. Its working directory and
+all output paths are confined to the project tree (see paths.py).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import shutil
+from pathlib import Path
+
+from backend.base import CodecBackend
+from backend.trace_reader import TraceReader
+from backend.hm_trace import trace_dict_to_picture
+from model.data_source import DataSource
+from model.picture import Picture
+from rendering.yuv_renderer import read_yuv_frame
+import paths
+
+
+class HMDecoderBackend(CodecBackend):
+    """CodecBackend implementation using the HM reference decoder."""
+
+    def __init__(self, hm_executable: str | Path | None = None) -> None:
+        self._hm_exe = (
+            Path(hm_executable)
+            if hm_executable
+            else paths.BUILD_DIR / "hm" / "TAppDecoder" / "TAppDecoder.exe"
+        )
+        self._bitstream_path: Path | None = None
+        self._yuv_path: Path | None = None
+        self._trace_path: Path | None = None
+        self._trace_reader: TraceReader | None = None
+        self._width = 0
+        self._height = 0
+        self._bit_depth = 8
+        self._yuv_data: bytes | None = None
+        self._picture_count = 0
+
+    def open(self, path: str | Path) -> None:
+        self._bitstream_path = Path(path)
+        self._yuv_path = paths.OUTPUT_DIR / f"{self._bitstream_path.stem}_dec.yuv"
+        self._trace_path = paths.TRACE_DIR / f"{self._bitstream_path.stem}.hmtrace"
+
+        self._run_decoder()
+
+        if self._trace_path.exists():
+            self._trace_reader = TraceReader(self._trace_path)
+            self._trace_reader.open()
+            self._picture_count = self._trace_reader.picture_count
+            hdr = self._trace_reader.header
+            self._width = hdr.width
+            self._height = hdr.height
+            self._bit_depth = hdr.bit_depth
+        else:
+            self._trace_reader = None
+            self._infer_dimensions()
+
+        self._yuv_data = self._yuv_path.read_bytes()
+        if self._trace_reader is None:
+            self._compute_frame_count_from_yuv()
+
+    def _run_decoder(self) -> None:
+        if not self._hm_exe.exists():
+            raise FileNotFoundError(
+                f"HM decoder not found at {self._hm_exe}. "
+                f"Build HM first: cmake -S third_party/HM -B build/hm && "
+                f"cmake --build build/hm"
+            )
+
+        cmd = [
+            str(self._hm_exe),
+            "-b", str(self._bitstream_path),
+            "-o", str(self._yuv_path),
+        ]
+
+        subprocess.run(
+            cmd,
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+        )
+
+    def _infer_dimensions(self) -> None:
+        """Try to infer width/height from the bitstream's SPS.
+
+        For now, this is a placeholder — real SPS parsing would fill these.
+        When no trace is available, the user must specify dimensions manually.
+        """
+        self._width = 0
+        self._height = 0
+
+    def _compute_frame_count_from_yuv(self) -> None:
+        if self._width == 0 or self._height == 0:
+            self._picture_count = 0
+            return
+
+        bytes_per_sample = 1 if self._bit_depth <= 8 else 2
+        y_size = self._width * self._height * bytes_per_sample
+        cb_size = (self._width // 2) * (self._height // 2) * bytes_per_sample
+        frame_size = y_size + 2 * cb_size
+        self._picture_count = len(self._yuv_data) // frame_size if frame_size > 0 else 0
+
+    def picture_count(self) -> int:
+        return self._picture_count
+
+    def load_picture(self, index: int) -> Picture:
+        if self._trace_reader is not None:
+            return self._load_picture_from_trace(index)
+        return self._load_picture_from_yuv(index)
+
+    def _load_picture_from_trace(self, index: int) -> Picture:
+        raw = self._trace_reader.load_picture(index)
+        pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+        if pic.reconstructed_y is None and self._yuv_data is not None:
+            self._attach_yuv(pic, index)
+        return pic
+
+    def _load_picture_from_yuv(self, index: int) -> Picture:
+        result = read_yuv_frame(
+            self._yuv_data,
+            self._width,
+            self._height,
+            self._bit_depth,
+            index,
+        )
+        if result is None:
+            raise IndexError(f"Picture {index} out of range")
+        y, cb, cr = result
+        return Picture(
+            poc=index,
+            temporal_id=0,
+            slice_type="UNKNOWN",
+            width=self._width,
+            height=self._height,
+            bit_depth=self._bit_depth,
+            reconstructed_y=y,
+            reconstructed_cb=cb,
+            reconstructed_cr=cr,
+            source=DataSource.BITSTREAM,
+        )
+
+    def _attach_yuv(self, pic: Picture, index: int) -> None:
+        if self._yuv_data is None:
+            return
+        result = read_yuv_frame(
+            self._yuv_data,
+            pic.width,
+            pic.height,
+            pic.bit_depth,
+            index,
+        )
+        if result is not None:
+            y, cb, cr = result
+            pic.reconstructed_y = y
+            pic.reconstructed_cb = cb
+            pic.reconstructed_cr = cr
+
+    def close(self) -> None:
+        if self._trace_reader is not None:
+            self._trace_reader.close()
+            self._trace_reader = None
+        self._yuv_data = None
+
+    @staticmethod
+    def bitstream_hash(path: str | Path) -> str:
+        """Compute SHA-256 of a bitstream for trace correlation."""
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()

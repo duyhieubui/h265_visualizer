@@ -1,0 +1,326 @@
+"""HM trace schema: defines the normalized trace format that HM emits and Python consumes.
+
+This module defines the schema constants and conversion functions that map
+HM-internal data into the generic trace format. The GUI never touches HM
+internals directly — it only sees the normalized trace records defined here.
+
+Schema versioning:
+  - Each trace record carries a schema_version field for forward compatibility.
+  - The TraceWriter on the HM side must emit records matching this schema.
+  - The Python side validates schema_version on read.
+
+Record hierarchy (msgpack dict keys):
+  Header:
+    magic, version, hm_version, mode, bitstream_hash,
+    width, height, bit_depth, chroma_format, creation_date
+
+  Picture:
+    poc, temporal_id, slice_type, nal_type, slice_index,
+    ctus: [CTU]
+
+  CTU:
+    address, x, y, width, height,
+    cus: [CU]
+
+  CU:
+    x, y, width, height, depth, qp,
+    skip_flag, merge_flag, pred_mode,
+    pus: [PU], tus: [TU],
+    children: [CU]
+
+  PU:
+    x, y, width, height, pred_mode,
+    inter_dir, ref_idx_l0, ref_idx_l1,
+    mv_l0: {x_qpel, y_qpel},
+    mv_l1: {x_qpel, y_qpel},
+    intra_luma_mode, intra_chroma_mode,
+    prediction_l0: ndarray, prediction_l1: ndarray, prediction_final: ndarray
+
+  TU:
+    x, y, width, height,
+    cbf_y, cbf_cb, cbf_cr,
+    coeff_y: ndarray, coeff_cb: ndarray, coeff_cr: ndarray,
+    inverse_quant_y: ndarray,
+    residual_y: ndarray
+
+  ModeCandidate (encoder trace only):
+    candidate_type, partition_mode, intra_mode,
+    ref_idx, mv: {x_qpel, y_qpel}, mvp_idx,
+    bits, distortion, sad, satd, lambda,
+    rd_cost, candidate_rank, selected_flag
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from model.ctu import CTU
+from model.cu import CU
+from model.data_source import DataSource
+from model.motion_vector import MotionVector
+from model.picture import Picture
+from model.pu import PU
+from model.tu import TU
+
+SCHEMA_VERSION = 1
+
+
+def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
+    """Convert a CU model object to a trace-format dict."""
+    d: dict[str, Any] = {
+        "x": cu.x,
+        "y": cu.y,
+        "width": cu.width,
+        "height": cu.height,
+        "depth": cu.depth,
+        "qp": cu.qp,
+        "skip_flag": cu.skip_flag,
+        "merge_flag": cu.merge_flag,
+        "pred_mode": cu.pred_mode,
+        "pus": [pu_to_trace_dict(pu) for pu in cu.pus],
+        "tus": [tu_to_trace_dict(tu) for tu in cu.tus],
+        "children": [cu_to_trace_dict(child) for child in cu.children],
+    }
+    return d
+
+
+def pu_to_trace_dict(pu: PU) -> dict[str, Any]:
+    d: dict[str, Any] = {
+        "x": pu.x,
+        "y": pu.y,
+        "width": pu.width,
+        "height": pu.height,
+        "pred_mode": pu.pred_mode,
+        "inter_dir": pu.inter_dir,
+        "ref_idx_l0": pu.ref_idx_l0,
+        "ref_idx_l1": pu.ref_idx_l1,
+        "mv_l0": (
+            {"x_qpel": pu.mv_l0.x_qpel, "y_qpel": pu.mv_l0.y_qpel}
+            if pu.mv_l0
+            else None
+        ),
+        "mv_l1": (
+            {"x_qpel": pu.mv_l1.x_qpel, "y_qpel": pu.mv_l1.y_qpel}
+            if pu.mv_l1
+            else None
+        ),
+        "intra_luma_mode": pu.intra_luma_mode,
+        "intra_chroma_mode": pu.intra_chroma_mode,
+        "prediction_l0": pu.prediction_l0,
+        "prediction_l1": pu.prediction_l1,
+        "prediction_final": pu.prediction_final,
+    }
+    return d
+
+
+def tu_to_trace_dict(tu: TU) -> dict[str, Any]:
+    d: dict[str, Any] = {
+        "x": tu.x,
+        "y": tu.y,
+        "width": tu.width,
+        "height": tu.height,
+        "cbf_y": tu.cbf_y,
+        "cbf_cb": tu.cbf_cb,
+        "cbf_cr": tu.cbf_cr,
+        "coeff_y": tu.coeff_y,
+        "coeff_cb": tu.coeff_cb,
+        "coeff_cr": tu.coeff_cr,
+        "inverse_quant_y": tu.inverse_quant_y,
+        "residual_y": tu.residual_y,
+    }
+    return d
+
+
+def ctu_to_trace_dict(ctu: CTU) -> dict[str, Any]:
+    return {
+        "address": ctu.address,
+        "x": ctu.x,
+        "y": ctu.y,
+        "width": ctu.width,
+        "height": ctu.height,
+        "cus": [cu_to_trace_dict(cu) for cu in ctu.cus],
+    }
+
+
+def picture_to_trace_dict(picture: Picture) -> dict[str, Any]:
+    return {
+        "poc": picture.poc,
+        "temporal_id": picture.temporal_id,
+        "slice_type": picture.slice_type,
+        "nal_type": picture.nal_type,
+        "slice_index": picture.slice_index,
+        "ctus": [ctu_to_trace_dict(ctu) for ctu in picture.ctus],
+        "reconstructed_y": picture.reconstructed_y,
+        "reconstructed_cb": picture.reconstructed_cb,
+        "reconstructed_cr": picture.reconstructed_cr,
+    }
+
+
+def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CU:
+    return CU(
+        x=d["x"],
+        y=d["y"],
+        width=d["width"],
+        height=d["height"],
+        depth=d.get("depth", 0),
+        qp=d.get("qp", 0),
+        skip_flag=d.get("skip_flag", False),
+        merge_flag=d.get("merge_flag", False),
+        pred_mode=d.get("pred_mode", "UNKNOWN"),
+        pus=[trace_dict_to_pu(p, source) for p in d.get("pus", [])],
+        tus=[trace_dict_to_tu(t, source) for t in d.get("tus", [])],
+        children=[trace_dict_to_cu(c, source) for c in d.get("children", [])],
+        source=source,
+    )
+
+
+def trace_dict_to_pu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> PU:
+    mv_l0 = None
+    mv_l1 = None
+    if d.get("mv_l0"):
+        mv_l0 = MotionVector(
+            x_qpel=d["mv_l0"]["x_qpel"], y_qpel=d["mv_l0"]["y_qpel"]
+        )
+    if d.get("mv_l1"):
+        mv_l1 = MotionVector(
+            x_qpel=d["mv_l1"]["x_qpel"], y_qpel=d["mv_l1"]["y_qpel"]
+        )
+    return PU(
+        x=d["x"],
+        y=d["y"],
+        width=d["width"],
+        height=d["height"],
+        pred_mode=d.get("pred_mode", "UNKNOWN"),
+        inter_dir=d.get("inter_dir"),
+        ref_idx_l0=d.get("ref_idx_l0"),
+        ref_idx_l1=d.get("ref_idx_l1"),
+        mv_l0=mv_l0,
+        mv_l1=mv_l1,
+        intra_luma_mode=d.get("intra_luma_mode"),
+        intra_chroma_mode=d.get("intra_chroma_mode"),
+        prediction_l0=d.get("prediction_l0"),
+        prediction_l1=d.get("prediction_l1"),
+        prediction_final=d.get("prediction_final"),
+        source=source,
+    )
+
+
+def trace_dict_to_tu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> TU:
+    return TU(
+        x=d["x"],
+        y=d["y"],
+        width=d["width"],
+        height=d["height"],
+        cbf_y=d.get("cbf_y", 0),
+        cbf_cb=d.get("cbf_cb", 0),
+        cbf_cr=d.get("cbf_cr", 0),
+        coeff_y=d.get("coeff_y"),
+        coeff_cb=d.get("coeff_cb"),
+        coeff_cr=d.get("coeff_cr"),
+        inverse_quant_y=d.get("inverse_quant_y"),
+        residual_y=d.get("residual_y"),
+        source=source,
+    )
+
+
+def trace_dict_to_ctu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CTU:
+    return CTU(
+        address=d["address"],
+        x=d["x"],
+        y=d["y"],
+        width=d["width"],
+        height=d["height"],
+        cus=[trace_dict_to_cu(cu, source) for cu in d.get("cus", [])],
+    )
+
+
+def trace_dict_to_picture(
+    d: dict[str, Any],
+    source: DataSource = DataSource.DECODER_TRACE,
+) -> Picture:
+    return Picture(
+        poc=d["poc"],
+        temporal_id=d.get("temporal_id", 0),
+        slice_type=d.get("slice_type", "UNKNOWN"),
+        width=d.get("width", 0),
+        height=d.get("height", 0),
+        bit_depth=d.get("bit_depth", 8),
+        reconstructed_y=d.get("reconstructed_y"),
+        reconstructed_cb=d.get("reconstructed_cb"),
+        reconstructed_cr=d.get("reconstructed_cr"),
+        ctus=[trace_dict_to_ctu(ctu, source) for ctu in d.get("ctus", [])],
+        nal_type=d.get("nal_type", ""),
+        slice_index=d.get("slice_index", 0),
+        source=source,
+    )
+
+
+@dataclass
+class ModeCandidate:
+    """Encoder trace: a single mode-decision candidate for a CU/PU."""
+
+    candidate_type: str = ""
+    partition_mode: str = ""
+    intra_mode: int | None = None
+    ref_idx: int | None = None
+    mv: MotionVector | None = None
+    mvp_idx: int | None = None
+    bits: int = 0
+    distortion: int = 0
+    sad: int = 0
+    satd: int = 0
+    lamdba: float = 0.0
+    rd_cost: float = 0.0
+    candidate_rank: int = 0
+    selected_flag: bool = False
+
+    source: DataSource = DataSource.ENCODER_TRACE
+
+    def to_trace_dict(self) -> dict[str, Any]:
+        return {
+            "candidate_type": self.candidate_type,
+            "partition_mode": self.partition_mode,
+            "intra_mode": self.intra_mode,
+            "ref_idx": self.ref_idx,
+            "mv": (
+                {"x_qpel": self.mv.x_qpel, "y_qpel": self.mv.y_qpel}
+                if self.mv
+                else None
+            ),
+            "mvp_idx": self.mvp_idx,
+            "bits": self.bits,
+            "distortion": self.distortion,
+            "sad": self.sad,
+            "satd": self.satd,
+            "lambda": self.lamdba,
+            "rd_cost": self.rd_cost,
+            "candidate_rank": self.candidate_rank,
+            "selected_flag": self.selected_flag,
+        }
+
+    @classmethod
+    def from_trace_dict(cls, d: dict[str, Any]) -> "ModeCandidate":
+        mv = None
+        if d.get("mv"):
+            mv = MotionVector(
+                x_qpel=d["mv"]["x_qpel"], y_qpel=d["mv"]["y_qpel"]
+            )
+        return cls(
+            candidate_type=d.get("candidate_type", ""),
+            partition_mode=d.get("partition_mode", ""),
+            intra_mode=d.get("intra_mode"),
+            ref_idx=d.get("ref_idx"),
+            mv=mv,
+            mvp_idx=d.get("mvp_idx"),
+            bits=d.get("bits", 0),
+            distortion=d.get("distortion", 0),
+            sad=d.get("sad", 0),
+            satd=d.get("satd", 0),
+            lamdba=d.get("lambda", 0.0),
+            rd_cost=d.get("rd_cost", 0.0),
+            candidate_rank=d.get("candidate_rank", 0),
+            selected_flag=d.get("selected_flag", False),
+        )
