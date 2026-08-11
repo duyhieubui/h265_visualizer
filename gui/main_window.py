@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QAction
+from PyQt6.QtWidgets import (
+    QDockWidget,
+    QFileDialog,
+    QGraphicsView,
+    QMainWindow,
+    QStatusBar,
+    QTabWidget,
+    QToolBar,
+    QTreeView,
+    QWidget,
+)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("HEVC Visualizer")
+        self.resize(1280, 800)
+
+        self._bitstream_path: Path | None = None
+        self._trace_path: Path | None = None
+
+        self._build_menu()
+        self._build_central()
+        self._build_docks()
+        self._build_toolbar()
+        self._build_statusbar()
+
+    # ------------------------------------------------------------------ #
+    # UI construction
+    # ------------------------------------------------------------------ #
+    def _build_menu(self) -> None:
+        menubar = self.menuBar()
+
+        file_menu = menubar.addMenu("&File")
+
+        open_bs = QAction("Open HEVC Bitstream...", self)
+        open_bs.triggered.connect(self._on_open_bitstream)
+        file_menu.addAction(open_bs)
+
+        open_trace = QAction("Open HM Trace...", self)
+        open_trace.triggered.connect(self._on_open_trace)
+        file_menu.addAction(open_trace)
+
+        open_both = QAction("Open Bitstream + Trace...", self)
+        open_both.triggered.connect(self._on_open_both)
+        file_menu.addAction(open_both)
+
+        file_menu.addSeparator()
+
+        close = QAction("Close", self)
+        close.triggered.connect(self._on_close_files)
+        file_menu.addAction(close)
+
+        exit_act = QAction("Exit", self)
+        exit_act.triggered.connect(self.close)
+        file_menu.addAction(exit_act)
+
+    def _build_central(self) -> None:
+        self.frame_view = QGraphicsView()
+        self.setCentralWidget(self.frame_view)
+
+    def _build_docks(self) -> None:
+        # Left: NAL / coding tree
+        self.nal_tree = QTreeView()
+        self.nal_tree.setHeaderHidden(False)
+        self.nal_tree.setHeaderLabel("Bitstream / NAL Tree")
+
+        left_dock = QDockWidget("Bitstream", self)
+        left_dock.setWidget(self.nal_tree)
+        left_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left_dock)
+
+        # Right: inspector tabs
+        self.inspector = QTabWidget()
+        self.inspector.addTab(QWidget(), "Syntax")
+        self.inspector.addTab(QWidget(), "Prediction")
+        self.inspector.addTab(QWidget(), "Transform")
+        self.inspector.addTab(QWidget(), "Coefficients")
+        self.inspector.addTab(QWidget(), "Reconstruction")
+        self.inspector.addTab(QWidget(), "References")
+        self.inspector.addTab(QWidget(), "Search")
+        self.inspector.addTab(QWidget(), "Raw")
+
+        right_dock = QDockWidget("Inspector", self)
+        right_dock.setWidget(self.inspector)
+        right_dock.setFeatures(
+            QDockWidget.DockWidgetFeature.DockWidgetMovable
+            | QDockWidget.DockWidgetFeature.DockWidgetFloatable
+        )
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, right_dock)
+
+    def _build_toolbar(self) -> None:
+        toolbar = QToolBar("Overlay")
+        toolbar.setMovable(False)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
+
+    def _build_statusbar(self) -> None:
+        self.status = QStatusBar()
+        self.setStatusBar(self.status)
+        self.status.showMessage("No file loaded")
+
+    # ------------------------------------------------------------------ #
+    # File operations
+    # ------------------------------------------------------------------ #
+    def _on_open_bitstream(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open HEVC Bitstream",
+            "",
+            "HEVC Bitstream (*.h265 *.265 *.hevc);;All Files (*)",
+        )
+        if path:
+            self._bitstream_path = Path(path)
+            self._update_status()
+
+    def _on_open_trace(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open HM Trace",
+            "",
+            "HM Trace (*.hmtrace);;All Files (*)",
+        )
+        if path:
+            self._trace_path = Path(path)
+            self._update_status()
+
+    def _on_open_both(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open HEVC Bitstream",
+            "",
+            "HEVC Bitstream (*.h265 *.265 *.hevc);;All Files (*)",
+        )
+        if not path:
+            return
+        self._bitstream_path = Path(path)
+
+        tpath, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open HM Trace",
+            "",
+            "HM Trace (*.hmtrace);;All Files (*)",
+        )
+        if tpath:
+            self._trace_path = Path(tpath)
+        self._update_status()
+
+    def _on_close_files(self) -> None:
+        self._bitstream_path = None
+        self._trace_path = None
+        self._update_status()
+
+    def _update_status(self) -> None:
+        parts: list[str] = []
+        if self._bitstream_path:
+            parts.append(f"BS: {self._bitstream_path.name}")
+        if self._trace_path:
+            parts.append(f"Trace: {self._trace_path.name}")
+        self.status.showMessage(" | ".join(parts) if parts else "No file loaded")

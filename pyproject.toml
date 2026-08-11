@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hevc-visualizer"
+version = "0.1.0"
+description = "Desktop application for inspecting and visualizing H.265/HEVC bitstreams"
+requires-python = ">=3.11"
+dependencies = [
+    "PyQt6>=6.6",
+    "numpy>=1.26",
+    "msgpack>=1.0",
+    "zstandard>=0.22",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-qt>=4.4",
+]
+
+[project.scripts]
+hevc-visualizer = "app:main"
+
+[tool.setuptools]
+packages = ["gui", "model", "backend", "rendering"]
+py-modules = ["app", "paths"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
