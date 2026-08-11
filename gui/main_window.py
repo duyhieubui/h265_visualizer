@@ -16,6 +16,10 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from backend.bitstream_parser import parse_bitstream
+from gui.nal_tree import NalTreeModel
+from model.bitstream import Bitstream
+
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
@@ -25,6 +29,7 @@ class MainWindow(QMainWindow):
 
         self._bitstream_path: Path | None = None
         self._trace_path: Path | None = None
+        self._bitstream: Bitstream | None = None
 
         self._build_menu()
         self._build_central()
@@ -68,9 +73,15 @@ class MainWindow(QMainWindow):
 
     def _build_docks(self) -> None:
         # Left: NAL / coding tree
+        self.nal_tree_model = NalTreeModel(self)
         self.nal_tree = QTreeView()
-        self.nal_tree.setHeaderHidden(False)
-        self.nal_tree.setHeaderLabel("Bitstream / NAL Tree")
+        self.nal_tree.setModel(self.nal_tree_model)
+        self.nal_tree.setSelectionBehavior(
+            QTreeView.SelectionBehavior.SelectRows
+        )
+        self.nal_tree.selectionModel().selectionChanged.connect(
+            self._on_nal_selection_changed
+        )
 
         left_dock = QDockWidget("Bitstream", self)
         left_dock.setWidget(self.nal_tree)
@@ -110,6 +121,21 @@ class MainWindow(QMainWindow):
         self.status.showMessage("No file loaded")
 
     # ------------------------------------------------------------------ #
+    # NAL tree selection
+    # ------------------------------------------------------------------ #
+    def _on_nal_selection_changed(self) -> None:
+        indexes = self.nal_tree.selectedIndexes()
+        if not indexes:
+            return
+        index = indexes[0]
+        nal = index.data(Qt.ItemDataRole.UserRole)
+        if nal is not None:
+            self.status.showMessage(
+                f"{nal.nal_type_name} | offset=0x{nal.offset:08X} "
+                f"size={nal.size} tid={nal.temporal_id}"
+            )
+
+    # ------------------------------------------------------------------ #
     # File operations
     # ------------------------------------------------------------------ #
     def _on_open_bitstream(self) -> None:
@@ -120,8 +146,7 @@ class MainWindow(QMainWindow):
             "HEVC Bitstream (*.h265 *.265 *.hevc);;All Files (*)",
         )
         if path:
-            self._bitstream_path = Path(path)
-            self._update_status()
+            self._load_bitstream(Path(path))
 
     def _on_open_trace(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -143,7 +168,6 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        self._bitstream_path = Path(path)
 
         tpath, _ = QFileDialog.getOpenFileName(
             self,
@@ -153,17 +177,34 @@ class MainWindow(QMainWindow):
         )
         if tpath:
             self._trace_path = Path(tpath)
+        self._load_bitstream(Path(path))
+
+    def _load_bitstream(self, path: Path) -> None:
+        self._bitstream_path = path
+        self._bitstream = parse_bitstream(path)
+        self.nal_tree_model.set_bitstream(self._bitstream)
+        self.nal_tree.expandAll()
         self._update_status()
 
     def _on_close_files(self) -> None:
         self._bitstream_path = None
         self._trace_path = None
+        self._bitstream = None
+        self.nal_tree_model.clear()
+        self.nal_tree_model.setHorizontalHeaderLabels(
+            ["NAL Unit", "Type", "Offset", "Size"]
+        )
         self._update_status()
 
     def _update_status(self) -> None:
         parts: list[str] = []
         if self._bitstream_path:
-            parts.append(f"BS: {self._bitstream_path.name}")
+            nal_count = (
+                self._bitstream.nal_count if self._bitstream else 0
+            )
+            parts.append(
+                f"BS: {self._bitstream_path.name} ({nal_count} NALs)"
+            )
         if self._trace_path:
             parts.append(f"Trace: {self._trace_path.name}")
         self.status.showMessage(" | ".join(parts) if parts else "No file loaded")
