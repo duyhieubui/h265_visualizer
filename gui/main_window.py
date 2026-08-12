@@ -147,16 +147,31 @@ class MainWindow(QMainWindow):
         )
         self.nal_tree.setRootIsDecorated(True)
         self.nal_tree.setUniformRowHeights(True)
+        self.nal_tree.setIndentation(16)
+        self.nal_tree.header().setStretchLastSection(False)
         self.nal_tree.header().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.ResizeToContents
+            0, QHeaderView.ResizeMode.Interactive
         )
+        self.nal_tree.header().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Interactive
+        )
+        self.nal_tree.header().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Interactive
+        )
+        self.nal_tree.header().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Interactive
+        )
+        self.nal_tree.header().resizeSection(0, 240)
+        self.nal_tree.header().resizeSection(1, 50)
+        self.nal_tree.header().resizeSection(2, 80)
+        self.nal_tree.header().resizeSection(3, 50)
         self.nal_tree.selectionModel().selectionChanged.connect(
             self._on_nal_selection_changed
         )
 
         left_dock = QDockWidget("Bitstream", self)
         left_dock.setWidget(self.nal_tree)
-        left_dock.setMinimumWidth(300)
+        left_dock.setMinimumWidth(250)
         left_dock.setFeatures(
             QDockWidget.DockWidgetFeature.DockWidgetMovable
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
