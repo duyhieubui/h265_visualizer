@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QItemSelectionModel, Qt
 from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget,
@@ -285,12 +285,60 @@ class MainWindow(QMainWindow):
             self.search_panel.show_empty()
             self.reconstruction_panel.show_block(bx, by, bw, bh)
 
+        self._select_tree_item_for_block(bx, by)
+
+    def _select_tree_item_for_block(self, x: int, y: int) -> None:
+        """Find and select the NAL tree item corresponding to a block position."""
+        model = self.nal_tree_model
+        root = model.invisibleRootItem()
+        for i in range(root.rowCount()):
+            group_item = root.child(i)
+            for j in range(group_item.rowCount()):
+                nal_item = group_item.child(j)
+                for k in range(nal_item.rowCount()):
+                    slice_item = nal_item.child(k)
+                    if slice_item is None:
+                        continue
+                    found = self._find_tree_block(slice_item, x, y, 0)
+                    if found is not None:
+                        self.nal_tree.selectionModel().select(
+                            found,
+                            QItemSelectionModel.SelectionFlag.ClearAndSelect
+                            | QItemSelectionModel.SelectionFlag.Rows,
+                        )
+                        self.nal_tree.scrollTo(found)
+                        return
+
+    def _find_tree_block(
+        self, parent_item, x: int, y: int, depth: int
+    ):
+        """Recursively search tree items for a block at (x, y)."""
+        for i in range(parent_item.rowCount()):
+            item = parent_item.child(i)
+            user_data = item.data(Qt.ItemDataRole.UserRole)
+            if isinstance(user_data, tuple) and len(user_data) >= 5:
+                bx, by, bw, bh = user_data[1], user_data[2], user_data[3], user_data[4]
+                if bx <= x < bx + bw and by <= y < by + bh:
+                    if item.rowCount() > 0:
+                        child_found = self._find_tree_block(item, x, y, depth + 1)
+                        if child_found is not None:
+                            return child_found
+                    return item.index()
+        return None
+
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()
         if not indexes:
             return
         index = indexes[0]
-        nal = index.data(Qt.ItemDataRole.UserRole)
+        user_data = index.data(Qt.ItemDataRole.UserRole)
+
+        # Check if it's a coding tree item (tuple) or a NAL unit
+        if isinstance(user_data, tuple):
+            self._on_tree_block_selected(user_data)
+            return
+
+        nal = user_data
         if nal is not None:
             self.status.showMessage(
                 f"{nal.nal_type_name} | offset=0x{nal.offset:08X} "
@@ -309,6 +357,55 @@ class MainWindow(QMainWindow):
                         self.navigator.set_current_frame(frame_idx)
                 except ValueError:
                     pass
+
+    def _on_tree_block_selected(self, user_data: tuple) -> None:
+        """Handle selection of a CTU/CU/PU/TU item in the NAL tree."""
+        if self._picture is None:
+            return
+        block_type = user_data[0]
+        if block_type == "slice":
+            return
+        x, y, w, h = user_data[1], user_data[2], user_data[3], user_data[4]
+        self.frame_view.highlight_block(x, y, w, h)
+
+        block = self._picture.find_block(x + w // 2, y + h // 2, level="AUTO")
+        if block is not None:
+            bx = getattr(block, "x", x)
+            by = getattr(block, "y", y)
+            bw = getattr(block, "width", w)
+            bh = getattr(block, "height", h)
+            btype = type(block).__name__
+            self.status.showMessage(
+                f"Selected {btype} at ({bx}, {by}) size {bw}x{bh}"
+            )
+
+            if isinstance(block, CTU):
+                self.syntax_panel.show_ctu(block)
+                self.prediction_panel.show_empty()
+                self.transform_panel.show_empty()
+                self.coefficient_panel.show_empty()
+                self.reference_panel.show_empty()
+                self.search_panel.show_empty()
+                self.reconstruction_panel.show_block(bx, by, bw, bh)
+            elif isinstance(block, CU):
+                self.syntax_panel.show_cu(block)
+                if block.pus:
+                    self.prediction_panel.show_pu(block.pus[0])
+                    self.reference_panel.show_pu(block.pus[0])
+                else:
+                    self.prediction_panel.show_empty()
+                    self.reference_panel.show_empty()
+                if block.tus:
+                    self.transform_panel.show_tu(block.tus[0])
+                    self.coefficient_panel.show_tu(block.tus[0])
+                else:
+                    self.transform_panel.show_empty()
+                    self.coefficient_panel.show_empty()
+                if block.mode_candidates:
+                    self.search_panel.show_candidates(block.mode_candidates)
+                else:
+                    self.search_panel.show_empty()
+                self.reconstruction_panel.show_block(bx, by, bw, bh)
 
     def _on_frame_changed(self, index: int) -> None:
         if self._backend is None:
