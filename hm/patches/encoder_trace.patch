@@ -1,0 +1,53 @@
+# HM Encoder Trace Patch
+
+This patch adds encoder-side trace instrumentation to HM-18.0.
+
+## Instrumentation Points
+
+Hooks into HM-18.0 encoder functions (names based on HM-18.0 source tree):
+
+### Mode Decision / RDO
+- `TEncCu::compressCU()` — CU-level mode decision entry point
+- `TEncCu::xCompressCU()` — recursive CU compression with candidate evaluation
+- `TEncSearch::xSearchEstimateInter()` — inter mode search
+- `TEncSearch::xSearchEstimateIntra()` — intra mode search
+- `TEcSearch::estIntraPredQT()` — intra prediction candidate evaluation
+- `TEncSearch::predInterSearch()` — motion estimation / integer+fractional search
+- `TEncSearch::xMotionEstimation()` — motion search history
+
+### Transform / Quantization
+- `TEncCu::xCheckRDCostMerge2Nx2N()` — merge candidate evaluation
+- `TEncCu::xCheckRDCostInter()` — inter candidate RD cost
+- `TEncCu::xCheckRDCostIntra()` — intra candidate RD cost
+- `TComTrQuant::transformNxN()` — pre-quantization transform coefficients
+- `TComTrQuant::rateDistOptQuant()` — RDOQ decisions
+
+### Data Exported (encoder-only, not in bitstream)
+- Original/source block samples
+- Encoder-side residual (before transform)
+- Unquantized transform coefficients
+- All mode candidates (intra modes, inter modes, merge candidates)
+- Motion-search candidates (integer/fractional positions, costs)
+- Per-candidate: bits, distortion, SAD, SATD, lambda, RD cost
+- Selected/best mode
+- Candidate rank
+
+## Patch Application
+
+```bash
+cd third_party/HM
+git apply ../../hm/patches/encoder_trace.patch
+```
+
+## Status
+
+**DRAFT** — This patch is a design document. The actual diff will be
+generated after HM-18.0 source is vendored and the exact function
+signatures are verified against the source tree.
+
+## Implementation Note
+
+Per spec §42: **Do not start with encoder instrumentation.** The decoder
+trace, generic model, trace schema, and GUI must be established first.
+This patch should be applied and tested only after the decoder flow
+is fully working.

@@ -1,0 +1,161 @@
+"""Coefficient viewer panel: displays transform coefficients as matrix and image."""
+
+from __future__ import annotations
+
+import numpy as np
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtWidgets import (
+    QComboBox,
+    QFormLayout,
+    QGroupBox,
+    QLabel,
+    QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from model.tu import TU
+
+
+class CoefficientPanel(QWidget):
+    """Panel for viewing quantized and inverse-quantized coefficients."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._tu: TU | None = None
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+
+        controls = QFormLayout()
+        self._component_selector = QComboBox()
+        self._component_selector.addItems(["Y", "Cb", "Cr"])
+        self._component_selector.currentIndexChanged.connect(self._on_changed)
+        controls.addRow("Component:", self._component_selector)
+
+        self._mode_selector = QComboBox()
+        self._mode_selector.addItems(["Quantized", "Inverse quantized", "Reconstructed residual"])
+        self._mode_selector.currentIndexChanged.connect(self._on_changed)
+        controls.addRow("Mode:", self._mode_selector)
+
+        ctrl_group = QGroupBox("Coefficient View")
+        ctrl_group.setLayout(controls)
+        layout.addWidget(ctrl_group)
+
+        self._tabs = QTabWidget()
+
+        self._image_label = QLabel("No data")
+        self._image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._image_label.setMinimumSize(256, 256)
+        self._image_label.setStyleSheet("background-color: #1e1e1e;")
+        self._tabs.addTab(self._image_label, "Magnitude")
+
+        self._table = QTableWidget()
+        self._tabs.addTab(self._table, "Matrix values")
+
+        layout.addWidget(self._tabs)
+
+        self._stats_label = QLabel("")
+        layout.addWidget(self._stats_label)
+
+    def show_tu(self, tu: TU) -> None:
+        self._tu = tu
+        self._on_changed()
+
+    def show_empty(self) -> None:
+        self._tu = None
+        self._image_label.setText("No data")
+        self._image_label.setPixmap(QPixmap())
+        self._table.clear()
+        self._table.setRowCount(0)
+        self._table.setColumnCount(0)
+        self._stats_label.setText("")
+
+    def _on_changed(self) -> None:
+        if self._tu is None:
+            return
+
+        arr = self._get_array()
+        if arr is None:
+            self._image_label.setText("Not available")
+            self._image_label.setPixmap(QPixmap())
+            self._table.clear()
+            self._stats_label.setText("")
+            return
+
+        self._display_image(arr)
+        self._display_table(arr)
+        self._update_stats(arr)
+
+    def _get_array(self) -> np.ndarray | None:
+        tu = self._tu
+        if tu is None:
+            return None
+
+        comp = self._component_selector.currentIndex()
+        mode = self._mode_selector.currentIndex()
+
+        if comp == 0:
+            if mode == 0:
+                return tu.coeff_y
+            elif mode == 1:
+                return tu.inverse_quant_y
+            else:
+                return tu.residual_y
+        elif comp == 1:
+            if mode == 0:
+                return tu.coeff_cb
+            elif mode == 1:
+                return tu.inverse_quant_cb
+            else:
+                return tu.residual_cb
+        else:
+            if mode == 0:
+                return tu.coeff_cr
+            elif mode == 1:
+                return tu.inverse_quant_cr
+            else:
+                return tu.residual_cr
+
+    def _display_image(self, arr: np.ndarray) -> None:
+        arr_float = arr.astype(np.float64)
+        a_min = arr_float.min()
+        a_max = arr_float.max()
+        if a_max - a_min < 1e-9:
+            normalized = np.zeros_like(arr_float, dtype=np.uint8)
+        else:
+            normalized = ((arr_float - a_min) / (a_max - a_min) * 255).astype(np.uint8)
+
+        h, w = normalized.shape
+        qimage = QImage(normalized.data, w, h, w, QImage.Format.Format_Grayscale8)
+        pixmap = QPixmap.fromImage(qimage)
+        self._image_label.setPixmap(
+            pixmap.scaled(
+                256, 256, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _display_table(self, arr: np.ndarray) -> None:
+        h, w = arr.shape
+        self._table.setRowCount(h)
+        self._table.setColumnCount(w)
+
+        for r in range(h):
+            for c in range(w):
+                item = QTableWidgetItem(str(arr[r, c]))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self._table.setItem(r, c, item)
+
+    def _update_stats(self, arr: np.ndarray) -> None:
+        non_zero = int((arr != 0).sum())
+        total = arr.size
+        self._stats_label.setText(
+            f"Shape: {arr.shape} | Min: {arr.min()} | Max: {arr.max()} | "
+            f"Non-zero: {non_zero}/{total} ({100*non_zero//max(1,total)}%)"
+        )

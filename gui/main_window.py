@@ -17,10 +17,15 @@ from PyQt6.QtWidgets import (
 
 from backend.bitstream_parser import parse_bitstream
 from backend.dummy_hierarchy import generate_dummy_picture
+from gui.coefficient_view import CoefficientPanel
 from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
+from gui.prediction_view import PredictionPanel
+from gui.reference_view import ReferencePanel
+from gui.search_view import SearchPanel
 from gui.syntax_view import SyntaxPanel
 from gui.timeline import FrameNavigator
+from gui.transform_view import TransformPanel
 from model.bitstream import Bitstream
 from model.ctu import CTU
 from model.cu import CU
@@ -117,15 +122,20 @@ class MainWindow(QMainWindow):
         self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, left_dock)
 
         self.syntax_panel = SyntaxPanel()
+        self.prediction_panel = PredictionPanel()
+        self.transform_panel = TransformPanel()
+        self.coefficient_panel = CoefficientPanel()
+        self.reference_panel = ReferencePanel()
+        self.search_panel = SearchPanel()
 
         self.inspector = QTabWidget()
         self.inspector.addTab(self.syntax_panel, "Syntax")
-        self.inspector.addTab(QWidget(), "Prediction")
-        self.inspector.addTab(QWidget(), "Transform")
-        self.inspector.addTab(QWidget(), "Coefficients")
+        self.inspector.addTab(self.prediction_panel, "Prediction")
+        self.inspector.addTab(self.transform_panel, "Transform")
+        self.inspector.addTab(self.coefficient_panel, "Coefficients")
         self.inspector.addTab(QWidget(), "Reconstruction")
-        self.inspector.addTab(QWidget(), "References")
-        self.inspector.addTab(QWidget(), "Search")
+        self.inspector.addTab(self.reference_panel, "References")
+        self.inspector.addTab(self.search_panel, "Search")
         self.inspector.addTab(QWidget(), "Raw")
 
         right_dock = QDockWidget("Inspector", self)
@@ -209,12 +219,32 @@ class MainWindow(QMainWindow):
 
         if isinstance(block, CTU):
             self.syntax_panel.show_ctu(block)
+            self.prediction_panel.show_empty()
+            self.transform_panel.show_empty()
+            self.coefficient_panel.show_empty()
+            self.reference_panel.show_empty()
         elif isinstance(block, CU):
             self.syntax_panel.show_cu(block)
+            if block.pus:
+                self.prediction_panel.show_pu(block.pus[0])
+                self.reference_panel.show_pu(block.pus[0])
+            else:
+                self.prediction_panel.show_empty()
+                self.reference_panel.show_empty()
+            if block.tus:
+                self.transform_panel.show_tu(block.tus[0])
+                self.coefficient_panel.show_tu(block.tus[0])
+            else:
+                self.transform_panel.show_empty()
+                self.coefficient_panel.show_empty()
         elif isinstance(block, PU):
             self.syntax_panel.show_pu(block)
+            self.prediction_panel.show_pu(block)
+            self.reference_panel.show_pu(block)
         elif isinstance(block, TU):
             self.syntax_panel.show_tu(block)
+            self.transform_panel.show_tu(block)
+            self.coefficient_panel.show_tu(block)
 
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()

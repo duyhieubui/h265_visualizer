@@ -1,0 +1,58 @@
+# HM Decoder Trace Patch
+
+This patch adds trace instrumentation to the HM-18.0 decoder.
+
+## Instrumentation Points
+
+The patch hooks into the following HM decoder functions (names based on
+HM-18.0 source tree):
+
+### NAL / Slice Level
+- `TDecTop::decode()` — capture NAL unit type, temporal ID
+- `TDecSlice::decompressSlice()` — capture slice header info (POC, slice type)
+
+### CTU / CU Level
+- `TComDataCU::decodeCU()` — capture CU geometry, depth, QP, prediction mode
+- `TComDataCU::decodeSkipFlag()` — capture skip flag
+- `TComDataCU::decodeMergeFlag()` — capture merge flag
+
+### PU Level
+- `TComDataCU::decodePU()` — capture PU partition geometry
+- `TComDataCU::decodeInterDir()` — capture inter direction (L0/L1/bi)
+- `TComDataCU::decodeMVP()` — capture motion vectors and reference indices
+- `TComDataCU::decodeIntraDirLuma()` — capture intra luma mode
+- `TComDataCU::decodeIntraDirChroma()` — capture intra chroma mode
+
+### TU Level
+- `TComDataCU::decodeTU()` — capture TU partition geometry
+- `TComDataCU::decodeCoeff()` — capture quantized coefficients, CBF flags
+
+### Reconstruction
+- `TComPrediction::motionCompensation()` — capture prediction samples
+- `TComTrQuant::invTransformNxN()` — capture inverse-quantized coefficients,
+  inverse-transform residual
+- `TComPicYuv::copyToPic()` — capture reconstructed samples
+
+## Patch Application
+
+```bash
+cd third_party/HM
+git apply ../../hm/patches/decoder_trace.patch
+```
+
+## Trace Output
+
+The patch calls `trace::TraceWriter` methods at each instrumentation point.
+The writer produces a `.hmtrace` file (msgpack + zstd) that the Python
+`TraceReader` consumes.
+
+## Build Integration
+
+Add `hm/trace/TraceWriter.cpp` to the HM CMakeLists.txt build targets
+for TAppDecoder (and TAppEncoder for the encoder patch).
+
+## Status
+
+**DRAFT** — This patch is a design document. The actual diff will be
+generated after HM-18.0 source is vendored and the exact function
+signatures are verified against the source tree.
