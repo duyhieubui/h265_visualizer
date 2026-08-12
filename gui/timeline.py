@@ -50,6 +50,10 @@ class FrameNavigator(QToolBar):
 
         self._update_enabled()
 
+    @property
+    def current_frame(self) -> int:
+        return self._current
+
     def set_frame_count(self, count: int) -> None:
         self._count = count
         self._frame_spin.setMaximum(max(0, count - 1))

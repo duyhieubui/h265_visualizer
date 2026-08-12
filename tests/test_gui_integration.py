@@ -35,6 +35,16 @@ def main_window(qtbot):
     return win
 
 
+def _load_and_wait(qtbot, main_window, *args, **kwargs):
+    """Load a bitstream and wait for the first frame to be loaded."""
+    main_window._load_bitstream(*args, **kwargs)
+    if main_window._backend is not None:
+        with qtbot.waitSignal(
+            main_window._frame_loader.pictureLoaded, timeout=30000
+        ):
+            pass
+
+
 class TestOpenBitstream:
     """Tests for opening a real HM-encoded bitstream."""
 
@@ -52,10 +62,10 @@ class TestOpenBitstream:
         assert main_window._backend is not None
         assert main_window._backend.picture_count() == 5
 
-    def test_open_hm_bitstream_loads_first_frame(self, main_window):
+    def test_open_hm_bitstream_loads_first_frame(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         assert main_window._picture is not None
         assert main_window._picture.width == 64
         assert main_window._picture.height == 64
@@ -67,18 +77,22 @@ class TestOpenBitstream:
         assert main_window.navigator._count == 5
         assert main_window.navigator._current == 0
 
-    def test_frame_navigation_loads_picture(self, main_window):
+    def test_frame_navigation_loads_picture(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         main_window._on_frame_changed(3)
+        with qtbot.waitSignal(
+            main_window._frame_loader.pictureLoaded, timeout=30000
+        ):
+            pass
         assert main_window._picture is not None
         assert main_window._picture.poc == 3
 
-    def test_ctu_grid_generated_without_trace(self, main_window):
+    def test_ctu_grid_generated_without_trace(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         assert main_window._picture is not None
         assert len(main_window._picture.ctus) > 0
         ctu = main_window._picture.ctus[0]
@@ -92,12 +106,16 @@ class TestOpenBitstream:
         main_window._set_overlay(OverlayMode.CTU)
         assert main_window._overlay_mode == OverlayMode.CTU
 
-    def test_all_frames_navigable(self, main_window):
+    def test_all_frames_navigable(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         for i in range(5):
             main_window._on_frame_changed(i)
+            with qtbot.waitSignal(
+                main_window._frame_loader.pictureLoaded, timeout=30000
+            ):
+                pass
             assert main_window._picture is not None
             assert main_window._picture.poc == i
 
@@ -105,27 +123,31 @@ class TestOpenBitstream:
 class TestOpenBitstreamWithTrace:
     """Tests for opening a synthetic bitstream with a trace."""
 
-    def test_open_bs_trace_loads_trace(self, main_window):
+    def test_open_bs_trace_loads_trace(self, main_window, qtbot):
         main_window._load_bitstream(FIXTURE_HEVC, FIXTURE_TRACE)
         assert main_window._backend is not None
         assert main_window._backend.picture_count() == 5
 
-    def test_open_bs_trace_shows_coding_tree(self, main_window):
-        main_window._load_bitstream(FIXTURE_HEVC, FIXTURE_TRACE)
+    def test_open_bs_trace_shows_coding_tree(self, main_window, qtbot):
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC, FIXTURE_TRACE)
         assert main_window._picture is not None
         assert len(main_window._picture.ctus) > 0
         ctu = main_window._picture.ctus[0]
         assert len(ctu.cus) > 0
 
-    def test_open_bs_trace_navigator(self, main_window):
-        main_window._load_bitstream(FIXTURE_HEVC, FIXTURE_TRACE)
+    def test_open_bs_trace_navigator(self, main_window, qtbot):
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC, FIXTURE_TRACE)
         assert main_window.navigator._count == 5
         assert main_window.navigator._current == 0
 
-    def test_navigate_trace_frames(self, main_window):
-        main_window._load_bitstream(FIXTURE_HEVC, FIXTURE_TRACE)
+    def test_navigate_trace_frames(self, main_window, qtbot):
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC, FIXTURE_TRACE)
         for i in range(5):
             main_window._on_frame_changed(i)
+            with qtbot.waitSignal(
+                main_window._frame_loader.pictureLoaded, timeout=30000
+            ):
+                pass
             assert main_window._picture is not None
             assert main_window._picture.poc == i
 
@@ -141,10 +163,10 @@ class TestCloseFiles:
         main_window._on_close_files()
         assert main_window._backend is None
 
-    def test_close_clears_picture(self, main_window):
+    def test_close_clears_picture(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         assert main_window._picture is not None
         main_window._on_close_files()
         assert main_window._picture is None
@@ -207,7 +229,7 @@ class TestHeatmapOverlays:
         main_window._set_overlay(OverlayMode.PRED_MODE_MAP)
         assert main_window._overlay_mode == OverlayMode.PRED_MODE_MAP
 
-    def test_heatmap_renders_with_picture(self, main_window):
+    def test_heatmap_renders_with_picture(self, main_window, qtbot):
         """Heatmap should not crash when a picture is loaded."""
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
@@ -233,7 +255,7 @@ class TestReconstructionPanel:
     def test_panel_shows_empty(self, main_window):
         main_window.reconstruction_panel.show_empty()
 
-    def test_panel_shows_block_with_picture(self, main_window):
+    def test_panel_shows_block_with_picture(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
         main_window._load_bitstream(FIXTURE_HEVC_HM)
@@ -251,10 +273,10 @@ class TestStatisticsPanel:
     def test_panel_shows_empty(self, main_window):
         main_window.statistics_panel.show_empty()
 
-    def test_panel_shows_picture(self, main_window):
+    def test_panel_shows_picture(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         if main_window._backend is None:
             pytest.skip("HM decoder not available")
         main_window.statistics_panel.show_picture(main_window._picture)
@@ -272,15 +294,15 @@ class TestReferencePictureViewer:
     def test_panel_shows_empty(self, main_window):
         main_window.reference_panel.show_empty()
 
-    def test_frame_loader_set_on_picture_load(self, main_window):
+    def test_frame_loader_set_on_picture_load(self, main_window, qtbot):
         if not FIXTURE_HEVC_HM.exists():
             pytest.skip("HM bitstream not available")
-        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        _load_and_wait(qtbot, main_window, FIXTURE_HEVC_HM)
         if main_window._backend is None:
             pytest.skip("HM decoder not available")
         assert main_window.reference_panel._frame_loader is not None
 
-    def test_pframe_reference_display(self, main_window):
+    def test_pframe_reference_display(self, main_window, qtbot):
         """P-frame should load reference pictures for inter PUs."""
         if not FIXTURE_HEVC_PFrames.exists():
             pytest.skip("P-frame bitstream not available")

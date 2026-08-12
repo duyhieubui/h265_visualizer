@@ -19,6 +19,7 @@ from backend.bitstream_parser import parse_bitstream
 from backend.dummy_hierarchy import generate_dummy_picture
 from backend.hm_decoder import HMDecoderBackend
 from gui.coefficient_view import CoefficientPanel
+from gui.frame_loader import FrameLoader
 from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
 from gui.prediction_view import PredictionPanel
@@ -51,6 +52,9 @@ class MainWindow(QMainWindow):
         self._backend: HMDecoderBackend | None = None
         self._overlay_mode = OverlayMode.NONE
         self._show_mv = False
+        self._frame_loader = FrameLoader(self)
+        self._frame_loader.pictureLoaded.connect(self._on_picture_loaded)
+        self._frame_loader.loadError.connect(self._on_load_error)
 
         self._build_menu()
         self._build_central()
@@ -292,19 +296,38 @@ class MainWindow(QMainWindow):
                 f"{nal.nal_type_name} | offset=0x{nal.offset:08X} "
                 f"size={nal.size} tid={nal.temporal_id}"
             )
+            from model.nal import is_vcl
+            if is_vcl(nal.nal_type) and self._bitstream is not None:
+                vcls = self._bitstream.vcl_units()
+                try:
+                    frame_idx = vcls.index(nal)
+                    if (
+                        self._backend is not None
+                        and frame_idx < self._backend.picture_count()
+                        and frame_idx != self.navigator.current_frame
+                    ):
+                        self.navigator.set_current_frame(frame_idx)
+                except ValueError:
+                    pass
 
     def _on_frame_changed(self, index: int) -> None:
         if self._backend is None:
             self.status.showMessage(f"Frame {index}")
             return
-        try:
-            pic = self._backend.load_picture(index)
-            self._load_picture(pic)
-            self.status.showMessage(
-                f"Frame {index} (POC={pic.poc}, {pic.slice_type})"
-            )
-        except Exception as e:
-            self.status.showMessage(f"Error loading frame {index}: {e}")
+        if self._frame_loader.is_loading:
+            self.status.showMessage(f"Loading frame {index}...")
+        else:
+            self.status.showMessage(f"Loading frame {index}...")
+        self._frame_loader.load(self._backend, index)
+
+    def _on_picture_loaded(self, index: int, pic: Picture) -> None:
+        self._load_picture(pic)
+        self.status.showMessage(
+            f"Frame {index} (POC={pic.poc}, {pic.slice_type})"
+        )
+
+    def _on_load_error(self, index: int, msg: str) -> None:
+        self.status.showMessage(f"Error loading frame {index}: {msg}")
 
     # ------------------------------------------------------------------ #
     # Picture loading
