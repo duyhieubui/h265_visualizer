@@ -145,7 +145,7 @@ class NalTreeModel(QStandardItemModel):
     def _add_field(self, parent_item: QStandardItem, name: str, value: str) -> None:
         field_item = QStandardItem(f"{name}: {value}")
         field_item.setEditable(False)
-        parent_item.appendRow([field_item, _blank(), _blank(), _blank()])
+        parent_item.appendRow([field_item, _item(value), _blank(), _blank()])
 
     def _add_coding_tree(self, parent_item: QStandardItem, frame_index: int) -> None:
         """Add CTU/CU/PU/TU hierarchy under a VCL NAL item."""
@@ -155,7 +155,12 @@ class NalTreeModel(QStandardItemModel):
         slice_item = QStandardItem("Slice 0")
         slice_item.setEditable(False)
         slice_item.setData(("slice", 0), Qt.ItemDataRole.UserRole)
-        parent_item.appendRow([slice_item, _blank(), _blank(), _blank()])
+        parent_item.appendRow([
+            slice_item,
+            _item(self._picture.slice_type),
+            _item(f"POC={self._picture.poc}"),
+            _blank(),
+        ])
 
         for ctu in self._picture.ctus:
             ctu_item = QStandardItem(
@@ -163,7 +168,12 @@ class NalTreeModel(QStandardItemModel):
             )
             ctu_item.setEditable(False)
             ctu_item.setData(("ctu", ctu.x, ctu.y, ctu.width, ctu.height), Qt.ItemDataRole.UserRole)
-            slice_item.appendRow([ctu_item, _blank(), _blank(), _blank()])
+            slice_item.appendRow([
+                ctu_item,
+                _item(str(ctu.address)),
+                _item(f"{ctu.x},{ctu.y}"),
+                _item(f"{ctu.width}x{ctu.height}"),
+            ])
 
             for cu in ctu.cus:
                 self._add_cu(ctu_item, cu)
@@ -180,25 +190,44 @@ class NalTreeModel(QStandardItemModel):
                 self._add_cu(parent_item, child)
             return
 
-        label = f"CU ({cu.x},{cu.y}) {cu.width}x{cu.height} d{cu.depth} {cu.pred_mode}"
+        label = f"CU ({cu.x},{cu.y}) {cu.width}x{cu.height} {cu.pred_mode}"
         cu_item = QStandardItem(label)
         cu_item.setEditable(False)
         cu_item.setData(("cu", cu.x, cu.y, cu.width, cu.height), Qt.ItemDataRole.UserRole)
-        parent_item.appendRow([cu_item, _blank(), _blank(), _blank()])
+        parent_item.appendRow([
+            cu_item,
+            _item(f"QP{cu.qp}"),
+            _item(f"{cu.x},{cu.y}"),
+            _item(f"{cu.width}x{cu.height}"),
+        ])
 
         for pu in cu.pus:
             pu_label = f"PU ({pu.x},{pu.y}) {pu.width}x{pu.height} {pu.pred_mode}"
             pu_item = QStandardItem(pu_label)
             pu_item.setEditable(False)
             pu_item.setData(("pu", pu.x, pu.y, pu.width, pu.height), Qt.ItemDataRole.UserRole)
-            cu_item.appendRow([pu_item, _blank(), _blank(), _blank()])
+            inter = ""
+            if pu.inter_dir is not None:
+                inter = f"L{pu.inter_dir}"
+            cu_item.appendRow([
+                pu_item,
+                _item(inter),
+                _item(f"{pu.x},{pu.y}"),
+                _item(f"{pu.width}x{pu.height}"),
+            ])
 
         for tu in cu.tus:
             tu_label = f"TU ({tu.x},{tu.y}) {tu.width}x{tu.height} cbf={tu.cbf_y}"
             tu_item = QStandardItem(tu_label)
             tu_item.setEditable(False)
             tu_item.setData(("tu", tu.x, tu.y, tu.width, tu.height), Qt.ItemDataRole.UserRole)
-            cu_item.appendRow([tu_item, _blank(), _blank(), _blank()])
+            cbf = f"Y{tu.cbf_y}C{tu.cbf_cb}Cr{tu.cbf_cr}"
+            cu_item.appendRow([
+                tu_item,
+                _item(cbf),
+                _item(f"{tu.x},{tu.y}"),
+                _item(f"{tu.width}x{tu.height}"),
+            ])
 
         for child in cu.children:
             self._add_cu(cu_item, child)
@@ -222,5 +251,11 @@ class NalTreeModel(QStandardItemModel):
 
 def _blank() -> QStandardItem:
     item = QStandardItem("")
+    item.setEditable(False)
+    return item
+
+
+def _item(text: str) -> QStandardItem:
+    item = QStandardItem(text)
     item.setEditable(False)
     return item
