@@ -196,7 +196,7 @@ static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
 }
 
 static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
-    buf.write_map_header(13);
+    buf.write_map_header(19);
     buf.write_str("x");           buf.write_i32(tu.x);
     buf.write_str("y");           buf.write_i32(tu.y);
     buf.write_str("width");       buf.write_i32(tu.width);
@@ -210,6 +210,12 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("recon_y");     encode_array_i16(buf, tu.recon_y, {(int)tu.height, (int)tu.width});
     buf.write_str("recon_cb");    encode_array_i16(buf, tu.recon_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
     buf.write_str("recon_cr");    encode_array_i16(buf, tu.recon_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("inverse_quant_y");   encode_array_i16(buf, tu.inverse_quant_y, {(int)tu.height, (int)tu.width});
+    buf.write_str("inverse_quant_cb");  encode_array_i16(buf, tu.inverse_quant_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("inverse_quant_cr");  encode_array_i16(buf, tu.inverse_quant_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("residual_y");   encode_array_i16(buf, tu.residual_y, {(int)tu.height, (int)tu.width});
+    buf.write_str("residual_cb");  encode_array_i16(buf, tu.residual_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("residual_cr");  encode_array_i16(buf, tu.residual_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
 }
 
 // Encode ModeCandidate as a msgpack map

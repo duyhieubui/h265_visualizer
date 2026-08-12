@@ -613,6 +613,21 @@ class TestRealHMEncoderTrace:
             assert mc.rd_cost > 0.0
             assert mc.selected_flag is True
 
+    def test_enc_trace_has_original_samples(self):
+        """Encoder trace CUs should have original input samples."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            ctu = pic.ctus[0]
+            cu = ctu.cus[0]
+            assert cu.original_y is not None
+            assert cu.original_y.shape == (cu.height, cu.width)
+            assert cu.original_y.dtype.name == "int16"
+
     def test_enc_trace_source_is_encoder(self):
         """Trace data should carry ENCODER_TRACE source."""
         from backend.trace_reader import TraceReader

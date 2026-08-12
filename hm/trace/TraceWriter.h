@@ -64,6 +64,14 @@ struct TUData {
     std::vector<int16_t> recon_y;
     std::vector<int16_t> recon_cb;
     std::vector<int16_t> recon_cr;
+    // Inverse quantized coefficients (encoder trace)
+    std::vector<int16_t> inverse_quant_y;
+    std::vector<int16_t> inverse_quant_cb;
+    std::vector<int16_t> inverse_quant_cr;
+    // Residual samples (encoder trace)
+    std::vector<int16_t> residual_y;
+    std::vector<int16_t> residual_cb;
+    std::vector<int16_t> residual_cr;
 };
 
 struct ModeCandidate {
