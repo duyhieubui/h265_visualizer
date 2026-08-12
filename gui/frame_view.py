@@ -8,6 +8,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
     QImage,
     QPainter,
     QPen,
@@ -58,6 +59,19 @@ _MV_ARROW_FONT = QFont("Segoe UI Symbol", 7)
 _MV_ZERO_SYMBOL = "·"
 _MV_ZERO_FONT = QFont("Segoe UI Symbol", 8)
 _MV_SMALL_THRESHOLD = 8.0
+_MV_GLYPH_OFFSETS: dict[str, tuple[float, float]] = {}
+
+
+def _glyph_center_offset(font: QFont, ch: str) -> tuple[float, float]:
+    """Return (dx, dy) so drawText(QPointF(cx+dx, cy+dy), ch) centers the glyph at (cx, cy)."""
+    if ch not in _MV_GLYPH_OFFSETS:
+        fm = QFontMetrics(font)
+        br = fm.tightBoundingRect(ch)
+        _MV_GLYPH_OFFSETS[ch] = (
+            -br.left() - br.width() / 2,
+            -br.top() - br.height() / 2,
+        )
+    return _MV_GLYPH_OFFSETS[ch]
 
 
 class FrameScene(QGraphicsScene):
@@ -209,20 +223,15 @@ class FrameScene(QGraphicsScene):
         if magnitude < _MV_SMALL_THRESHOLD:
             if magnitude < 0.5:
                 painter.setFont(_MV_ZERO_FONT)
-                painter.drawText(
-                    QRectF(cx - 4, cy - 4, 8, 8),
-                    Qt.AlignmentFlag.AlignCenter,
-                    _MV_ZERO_SYMBOL,
-                )
+                ox, oy = _glyph_center_offset(_MV_ZERO_FONT, _MV_ZERO_SYMBOL)
+                painter.drawText(QPointF(cx + ox, cy + oy), _MV_ZERO_SYMBOL)
             else:
                 angle_deg = np.degrees(np.arctan2(dy, dx))
                 idx = int((angle_deg + 360 + 22.5) // 45) % 8
+                arrow = _MV_ARROWS[idx]
                 painter.setFont(_MV_ARROW_FONT)
-                painter.drawText(
-                    QRectF(cx - 5, cy - 5, 10, 10),
-                    Qt.AlignmentFlag.AlignCenter,
-                    _MV_ARROWS[idx],
-                )
+                ox, oy = _glyph_center_offset(_MV_ARROW_FONT, arrow)
+                painter.drawText(QPointF(cx + ox, cy + oy), arrow)
         else:
             ex = cx + dx
             ey = cy + dy
