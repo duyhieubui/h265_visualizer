@@ -27,6 +27,9 @@ FIXTURE_HEVC_HM = FIXTURE_DIR / "test_64x64_5frames_hevc.hevc"
 FIXTURE_YUV_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.yuv"
 FIXTURE_ENC_CFG = FIXTURE_DIR / "encoder_test.cfg"
 FIXTURE_ENC_TRACE = FIXTURE_DIR / "test_64x64_5frames_enc.hmtrace"
+FIXTURE_HEVC_PFrames = FIXTURE_DIR / "test_64x64_5frames_pframes.hevc"
+FIXTURE_YUV_PFrames_DEC = FIXTURE_DIR / "test_64x64_5frames_pframes_dec.yuv"
+FIXTURE_ENC_CFG_PFRAMES = FIXTURE_DIR / "encoder_pframes.cfg"
 
 WIDTH = 64
 HEIGHT = 64
@@ -132,7 +135,134 @@ def generate_all() -> dict[str, Path]:
         paths_dict["hevc_hm"] = hm
         if FIXTURE_ENC_TRACE.exists():
             paths_dict["enc_trace"] = FIXTURE_ENC_TRACE
+    pf = generate_pframe_bitstream()
+    if pf is not None:
+        paths_dict["hevc_pframes"] = pf
     return paths_dict
+
+
+def generate_pframe_bitstream() -> Path | None:
+    """Encode the test YUV with P-frames (IntraPeriod=5) for inter PU testing.
+
+    Returns the path to the real HEVC bitstream, or None if HM is not built.
+    """
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not FIXURE_YUV.exists():
+        generate_yuv()
+
+    try:
+        from backend.hm_paths import get_encoder_path, get_decoder_path, get_hm_environment
+        enc_exe = get_encoder_path()
+        dec_exe = get_decoder_path()
+    except FileNotFoundError:
+        return None
+
+    import subprocess
+    import os
+
+    env = get_hm_environment()
+    cfg = _write_pframe_cfg()
+
+    try:
+        subprocess.run(
+            [
+                str(enc_exe), "-c", str(cfg),
+                "-i", str(FIXURE_YUV),
+                "-b", str(FIXTURE_HEVC_PFrames),
+                "-o", str(FIXTURE_DIR / "test_64x64_5frames_pframes_recon.yuv"),
+                "--SourceWidth=64", "--SourceHeight=64",
+                "--FramesToBeEncoded=5", "--FrameRate=25",
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+        subprocess.run(
+            [
+                str(dec_exe),
+                "-b", str(FIXTURE_HEVC_PFrames),
+                "-o", str(FIXTURE_YUV_PFrames_DEC),
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+    except Exception:
+        return None
+
+    return FIXTURE_HEVC_PFrames
+
+
+def _write_pframe_cfg() -> Path:
+    """Write an encoder config with P-frames (IntraPeriod=-1, GOPSize=4)."""
+    cfg_path = FIXTURE_ENC_CFG_PFRAMES
+    cfg_path.write_text(
+        "#======== Profile ================\n"
+        "Profile                       : main\n"
+        "#======== Unit definition ================\n"
+        "MaxCUWidth                    : 64\n"
+        "MaxCUHeight                   : 64\n"
+        "MaxPartitionDepth             : 4\n"
+        "QuadtreeTULog2MaxSize         : 5\n"
+        "QuadtreeTULog2MinSize         : 2\n"
+        "QuadtreeTUMaxDepthInter       : 3\n"
+        "QuadtreeTUMaxDepthIntra       : 3\n"
+        "#======== Coding Structure =============\n"
+        "IntraPeriod                   : -1\n"
+        "DecodingRefreshType           : 1\n"
+        "GOPSize                       : 4\n"
+        "ReWriteParamSetsFlag          : 1\n"
+        "LambdaFromQpEnable            : 0\n"
+        "#        Type POC QPoffset QPOffsetModelOff QPOffsetModelScale CbQPoffset CrQPoffset QPfactor tcOffsetDiv2 betaOffsetDiv2 temporal_id #ref_pics_active #ref_pics reference pictures predict\n"
+        "Frame1:  P    1   0   0.0   0.0   0   0   1.0   0   0   0   1   1   -1   0\n"
+        "Frame2:  P    2   0   0.0   0.0   0   0   1.0   0   0   0   1   1   -1   0\n"
+        "Frame3:  P    3   0   0.0   0.0   0   0   1.0   0   0   0   1   1   -1   0\n"
+        "Frame4:  P    4   0   0.0   0.0   0   0   1.0   0   0   0   1   1   -1   0\n"
+        "#=========== Motion Search =============\n"
+        "FastSearch                    : 1\n"
+        "SearchRange                   : 64\n"
+        "BipredSearchRange             : 4\n"
+        "HadamardME                    : 1\n"
+        "FEN                           : 1\n"
+        "FDM                           : 1\n"
+        "#======== Quantization =============\n"
+        "QP                            : 32\n"
+        "RDOQ                          : 1\n"
+        "RDOQTS                        : 1\n"
+        "TransformSkip                 : 1\n"
+        "TransformSkipFast             : 1\n"
+        "#=========== Misc. ============\n"
+        "InternalBitDepth              : 8\n"
+        "#=========== Coding Tools =================\n"
+        "SAO                           : 1\n"
+        "AMP                           : 1\n"
+        "SAOLcuBoundary                : 0\n"
+        "#============ Slices ================\n"
+        "SliceMode                     : 0\n"
+        "SliceArgument                 : 1500\n"
+        "LFCrossSliceBoundaryFlag      : 1\n"
+        "#============ PCM ================\n"
+        "PCMEnabledFlag                : 0\n"
+        "#============ Tiles ================\n"
+        "TileUniformSpacing            : 0\n"
+        "NumTileColumnsMinus1          : 0\n"
+        "NumTileRowsMinus1             : 0\n"
+        "LFCrossTileBoundaryFlag       : 1\n"
+        "#============ WaveFront ================\n"
+        "WaveFrontSynchro              : 0\n"
+        "#=========== Quantization Matrix =================\n"
+        "ScalingList                   : 0\n"
+        "#============ Lossless ================\n"
+        "TransquantBypassEnable        : 0\n"
+        "CUTransquantBypassFlagForce   : 0\n"
+        "### DO NOT ADD ANYTHING BELOW THIS LINE ###\n"
+        "### DO NOT DELETE THE EMPTY LINE BELOW ###\n"
+    )
+    return cfg_path
 
 
 def generate_hm_bitstream() -> Path | None:

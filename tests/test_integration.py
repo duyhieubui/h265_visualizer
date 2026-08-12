@@ -25,6 +25,8 @@ from tests.fixtures import (
     FIXTURE_HEVC_HM,
     FIXTURE_YUV_HM_DEC,
     FIXTURE_ENC_TRACE,
+    FIXTURE_HEVC_PFrames,
+    FIXTURE_YUV_PFrames_DEC,
     HEIGHT,
     WIDTH,
     FRAMES,
@@ -580,3 +582,87 @@ class TestRealHMEncoderTrace:
         assert mc2.distortion == 27696
         assert abs(mc2.rd_cost - 48079.75) < 0.01
         assert mc2.selected_flag is True
+
+
+@hm_available
+class TestRealHMReferencePicture:
+    """Integration: reference picture viewer with P-frame bitstreams."""
+
+    def test_pframe_fixture_exists(self):
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        assert FIXTURE_HEVC_PFrames.stat().st_size > 0
+
+    def test_pframe_decode(self):
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_PFrames)
+        assert backend.picture_count() == FRAMES
+        backend.close()
+
+    def test_pframe_has_inter_pus(self):
+        """P-frames should contain inter PUs with MV and ref_idx."""
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_PFrames)
+
+        found_inter = False
+        for i in range(backend.picture_count()):
+            pic = backend.load_picture(i)
+            if pic.slice_type == "I":
+                continue
+            for ctu in pic.ctus:
+                for cu in ctu.cus:
+                    for pu in cu.pus:
+                        if pu.ref_idx_l0 is not None:
+                            found_inter = True
+                            assert pu.mv_l0 is not None
+                            break
+                    for child in cu.children:
+                        for pu in child.pus:
+                            if pu.ref_idx_l0 is not None:
+                                found_inter = True
+                                assert pu.mv_l0 is not None
+        assert found_inter, "Expected at least one inter PU with ref_idx and MV"
+        backend.close()
+
+    def test_find_picture_by_poc(self):
+        """Backend should find pictures by POC."""
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_PFrames)
+
+        pic0 = backend.find_picture_by_poc(0)
+        assert pic0 is not None
+        assert pic0.poc == 0
+
+        pic1 = backend.find_picture_by_poc(1)
+        assert pic1 is not None
+        assert pic1.poc == 1
+
+        assert backend.find_picture_by_poc(999) is None
+        backend.close()
+
+    def test_reference_picture_loading(self):
+        """Loading a reference frame by POC should return decoded YUV."""
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_PFrames)
+
+        ref = backend.find_picture_by_poc(0)
+        assert ref is not None
+        assert ref.reconstructed_y is not None
+        assert ref.reconstructed_y.shape == (HEIGHT, WIDTH)
+        backend.close()

@@ -15,6 +15,7 @@ from gui.main_window import MainWindow
 from tests.fixtures import (
     FIXTURE_HEVC,
     FIXTURE_HEVC_HM,
+    FIXTURE_HEVC_PFrames,
     FIXTURE_TRACE,
     generate_all,
 )
@@ -259,3 +260,52 @@ class TestStatisticsPanel:
         label = main_window.statistics_panel._summary_label.text()
         assert "POC=" in label
         assert "CTUs" in label
+
+
+class TestReferencePictureViewer:
+    """Tests for the reference picture viewer (Milestone 7)."""
+
+    def test_panel_exists(self, main_window):
+        assert hasattr(main_window, "reference_panel")
+
+    def test_panel_shows_empty(self, main_window):
+        main_window.reference_panel.show_empty()
+
+    def test_frame_loader_set_on_picture_load(self, main_window):
+        if not FIXTURE_HEVC_HM.exists():
+            pytest.skip("HM bitstream not available")
+        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        if main_window._backend is None:
+            pytest.skip("HM decoder not available")
+        assert main_window.reference_panel._frame_loader is not None
+
+    def test_pframe_reference_display(self, main_window):
+        """P-frame should load reference pictures for inter PUs."""
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+        main_window._load_bitstream(FIXTURE_HEVC_PFrames)
+        if main_window._backend is None:
+            pytest.skip("HM decoder not available")
+
+        found_inter = False
+        for i in range(main_window._backend.picture_count()):
+            pic = main_window._backend.load_picture(i)
+            if pic.slice_type == "I":
+                continue
+            main_window._load_picture(pic)
+            for ctu in pic.ctus:
+                for cu in ctu.cus:
+                    for pu in cu.pus:
+                        if pu.ref_idx_l0 is not None and pu.mv_l0 is not None:
+                            main_window.reference_panel.set_current_poc(pic.poc)
+                            main_window.reference_panel.show_pu(pu)
+                            found_inter = True
+                            break
+                    if found_inter:
+                        break
+                if found_inter:
+                    break
+            if found_inter:
+                break
+
+        assert found_inter, "Expected at least one inter PU in P-frame bitstream"

@@ -238,6 +238,18 @@ class HMDecoderBackend(CodecBackend):
             self._trace_reader = None
         self._yuv_data = None
 
+    def find_picture_by_poc(self, poc: int) -> Picture | None:
+        """Load a picture by POC value.
+
+        Searches through decoded pictures to find one with matching POC.
+        Returns None if not found.
+        """
+        for i in range(self._picture_count):
+            pic = self.load_picture(i)
+            if pic.poc == poc:
+                return pic
+        return None
+
     @staticmethod
     def bitstream_hash(path: str | Path) -> str:
         """Compute SHA-256 of a bitstream for trace correlation."""

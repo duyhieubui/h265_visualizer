@@ -327,6 +327,11 @@ class MainWindow(QMainWindow):
         self.frame_view.set_show_motion_vectors(self._show_mv)
         self.reconstruction_panel.set_picture(picture)
         self.statistics_panel.show_picture(picture)
+        self.reference_panel.set_current_poc(picture.poc)
+        if self._backend is not None:
+            self.reference_panel.set_frame_loader(
+                self._backend.find_picture_by_poc
+            )
 
     # ------------------------------------------------------------------ #
     # File operations
