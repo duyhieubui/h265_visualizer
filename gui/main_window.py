@@ -352,6 +352,8 @@ class MainWindow(QMainWindow):
         self.frame_view.set_show_motion_vectors(self._show_mv)
         self.reconstruction_panel.set_picture(picture)
         self.statistics_panel.show_picture(picture)
+        self.nal_tree_model.set_picture(picture)
+        self.nal_tree.expandAll()
         self.reference_panel.set_current_poc(picture.poc)
         if self._backend is not None:
             self.reference_panel.set_frame_loader(
@@ -482,6 +484,7 @@ class MainWindow(QMainWindow):
         self.search_panel.show_empty()
         self.reconstruction_panel.show_empty()
         self.statistics_panel.show_empty()
+        self.nal_tree_model.set_picture(None)
         self._update_status()
 
     def _update_status(self) -> None:
