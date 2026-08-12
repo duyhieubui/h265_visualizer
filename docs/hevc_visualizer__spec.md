@@ -253,17 +253,17 @@ The primary application window:
 | File | View                                                           |
 +-----------------------------------------------------------------------+
 | [NONE][CTU][CU][PU][TU] | [QP_HEATMAP][DEPTH_HEATMAP][PRED_MODE_MAP]  |
-| [BIT_COST_MAP][MV_MAP]  | [MV] | [Zoom +][Zoom -][Zoom Fit]          |
+| [BIT_COST_MAP][MV_MAP]  | [MV]                                        |
 +----------------------+--------------------------------+---------------+
-| Bitstream / NAL Tree |                                | Inspector     |
-|                      |                                |               |
+| Bitstream / NAL Tree | [Zoom +][Zoom -][Zoom Fit]     | Inspector     |
+|                      |+-------------------------------+               |
 | VPS                  |       Decoded Picture          | Syntax        |
-| SPS                  |                                | Prediction    |
-| PPS                  |      +----+----+----+----+      | Transform     |
-| IDR                  |      |CTU |CTU |CTU |CTU |      | Coefficients  |
-|   Slice              |      +----+----+----+----+      | Reconstruction|
-|     CTU 0            |      |    |    |    |    |      | References    |
-|       CU             |      +----+----+----+----+      | Search        |
+| SPS                  |      (align: top-left)         | Prediction    |
+| PPS                  |      +----+----+----+----+     | Transform     |
+| IDR                  |      |CTU |CTU |CTU |CTU |     | Coefficients  |
+|   Slice              |      +----+----+----+----+     | Reconstruction|
+|     CTU 0            |      |    |    |    |    |     | References    |
+|       CU             |      +----+----+----+----+     | Search        |
 |         PU           |                                | Statistics    |
 |         TU           |      CU/PU/TU overlays         | Raw           |
 |     CTU 1            |                                |               |
@@ -291,48 +291,97 @@ Implemented widgets:
 
 ---
 
-# 6. Left-Side Bitstream Tree
+# 6. Left-Side Bitstream Tree (Implemented)
 
-The left panel should display the HEVC syntax hierarchy.
+The left panel displays the HEVC syntax hierarchy using a `QTreeView`
+with a `QStandardItemModel`.
 
-Example:
+NAL units are grouped by type (VPS, SPS, PPS, Slice, SEI, etc.).
+Each group is a top-level expandable item showing the count.
 
-```text
-Bitstream
- ├─ VPS
- ├─ SPS
- ├─ PPS
- ├─ AUD
- ├─ SEI
- ├─ IDR_W_RADL     POC=0
- │   └─ Slice 0
- │       ├─ CTU (0,0)
- │       │   ├─ CU
- │       │   │   ├─ PU
- │       │   │   └─ TU
- │       │   └─ CU
- │       └─ CTU (64,0)
- ├─ TRAIL_R        POC=4
- └─ ...
-```
+### VPS / SPS / PPS NALs
 
-Implementation recommendation:
+When expanded, each VPS/SPS/PPS NAL unit shows its parsed syntax fields
+as child rows:
 
 ```text
-QTreeView
-+
-custom QAbstractItemModel
+VPS (5)
+  VPS_NUT #0
+    vps_id: 0
+    vps_max_layers: 1
+    vps_max_sub_layers: 1
+    temporal_id_nesting: True
+    profile_idc: 1
+    level_idc: 0
+    ...
+
+SPS (5)
+  SPS_NUT #0
+    sps_id: 0
+    pic_width: 64
+    pic_height: 64
+    bit_depth_luma: 8
+    ctu_size: 64
+    num_short_term_ref_pic_sets: 2
+    ...
+
+PPS (5)
+  PPS_NUT #0
+    pps_id: 0
+    sps_id: 0
+    init_qp: 26
+    sign_data_hiding: True
+    cabac_init_present: True
+    ...
 ```
 
-Selecting an item in the tree must update the central frame view.
+### VCL NALs (Coding Tree)
 
-Selecting a CTU, CU, PU, or TU in the tree should:
+When a decoded picture is available, the current frame's VCL NAL shows
+the coding hierarchy. CU chains are flattened: split-only CUs (those
+with no PU/TU) are skipped, and their leaf children are promoted
+directly under the CTU, reducing nesting depth:
 
-- highlight it in the picture
-- scroll/zoom to it if necessary
-- update the inspector
+```text
+Slice (IDR_W_RADL) (1)
+  IDR_W_RADL #0
+    Slice 0           [I]   [POC=0]
+      CTU (0,0) 64x64 [0]   [0,0]    [64x64]
+        CU (0,0) 32x32 INTRA  [QP32] [0,0]    [32x32]
+          PU (0,0) 32x32 INTRA        [L0]   [0,0]    [32x32]
+          TU (0,0) 32x32 cbf=1        [Y1C0Cr0] [0,0] [32x32]
+        CU (32,0) 16x16 INTRA [QP32]  [32,0] [16x16]
+          PU (32,0) 16x16 INTRA       [L0]   [32,0]  [16x16]
+          TU (32,0) 16x16 cbf=1       [Y1C0Cr0] [32,0] [16x16]
+        ...
+```
 
-Selecting a block in the picture must also update the tree selection.
+### Tree Columns
+
+| Column | NAL Unit | Type | Offset | Size |
+|--------|----------|------|--------|------|
+| VPS/SPS/PPS fields | `name: value` | value | | |
+| Slice | Slice 0 | slice_type | POC=N | |
+| CTU | `CTU (x,y) WxH` | address | x,y | WxH |
+| CU | `CU (x,y) WxH MODE` | QP{qp} | x,y | WxH |
+| PU | `PU (x,y) WxH MODE` | L{inter_dir} | x,y | WxH |
+| TU | `TU (x,y) WxH cbf=N` | Y{cbf_y}C{cbf_cb}Cr{cbf_cr} | x,y | WxH |
+
+### Tree Behavior
+
+- Columns auto-resize to fit all content on load (via `ResizeToContents`
+  + `processEvents`), then lock to `Interactive` mode so widths stay
+  fixed during the session.
+- After loading, only top-level group rows are expanded by default.
+  All NAL units and coding tree items are collapsed.
+- Indentation is 16px for compact nesting.
+- Selecting a CTU, CU, PU, or TU in the tree highlights it in the
+  picture, scrolls to it, and updates all inspector panels.
+- Clicking a block in the picture selects the corresponding tree item
+  (bidirectional sync).
+- Clicking a VCL NAL unit navigates to the corresponding decoded frame.
+- Tree selection uses the exact block type level (CU/PU/TU) — not AUTO
+  — so the correct block is always selected.
 
 ---
 
@@ -395,12 +444,20 @@ Drag                pan
 Double click       zoom to selected block
 ```
 
-Toolbar buttons:
+Toolbar buttons (top toolbar):
 
 ```text
 [ NONE ] [ CTU ] [ CU ] [ PU ] [ TU ] | [ QP_HEATMAP ] [ DEPTH_HEATMAP ]
-[ PRED_MODE_MAP ] [ BIT_COST_MAP ] [ MV_MAP ] | [ MV ] | [ Zoom + ] [ Zoom - ] [ Zoom Fit ]
+[ PRED_MODE_MAP ] [ BIT_COST_MAP ] [ MV_MAP ] | [ MV ]
 ```
+
+Zoom controls (sub-toolbar above frame view):
+
+```text
+[ Zoom + ] [ Zoom - ] [ Zoom Fit ]
+```
+
+The decoded picture is aligned to the top-left of the viewport.
 
 Keyboard shortcuts:
 
@@ -1266,13 +1323,9 @@ All GUI updates must occur on the Qt GUI thread.
 
 ---
 
-# 29. Block Hit Testing
+# 29. Block Hit Testing (Implemented)
 
-Implement a function similar to:
-
-```python
-picture.find_block(x, y, level)
-```
+Implemented as `Picture.find_block(x, y, level)` in `model/picture.py`.
 
 Supported levels:
 
@@ -1284,15 +1337,31 @@ TU
 AUTO
 ```
 
-`AUTO` should return the smallest appropriate selectable block at the clicked location.
+`AUTO` returns the smallest appropriate selectable block at the clicked
+location (TU > PU > CU > CTU).
 
-Avoid iterating through every block for every mouse event if possible.
+### CU Lookup
 
-Build indexes by:
+`_find_cu_recursive` searches children *before* checking the parent CU's
+own rect. This is necessary because the top-level CU in the trace data
+may not cover the full CTU area (e.g. a 32x32 CU at (0,0) inside a 64x64
+CTU). By searching children first, blocks outside the parent's rect are
+still found in the descendant CUs.
 
-- CTU grid
-- coordinate ranges
-- CU trees
+### Inspector Panel Updates
+
+When a block is selected (via tree click or image click), all inspector
+panels are updated via `_show_block_in_inspector`:
+
+- Selecting a **CU** shows its first PU (prediction) and first TU
+  (transform/coefficients).
+- Selecting a **PU** also shows the first TU from the same parent CU
+  (transform/coefficients).
+- Selecting a **TU** also shows the first PU from the same parent CU
+  (prediction/references).
+
+This ensures prediction and transform panels are always populated,
+regardless of which block type was selected.
 
 ---
 
@@ -2364,7 +2433,7 @@ This Git requirement applies to all development milestones and to both Python an
 
 # 49. Implementation Status
 
-All 9 milestones are complete. 38+ git commits. 175 tests, all passing.
+All 9 milestones are complete. 49+ git commits. 175 tests, all passing.
 
 ## Milestone Summary
 
@@ -2387,12 +2456,18 @@ All 9 milestones are complete. 38+ git commits. 175 tests, all passing.
 - [x] File menu (Open Bitstream, Open Trace, Open Both, Close, Exit)
 - [x] View menu (all overlay modes)
 - [x] Overlay toolbar (NONE/CTU/CU/PU/TU + 5 heatmap modes + MV toggle)
-- [x] Zoom controls (Zoom In, Zoom Out, Zoom Fit toolbar buttons + `+`/`-`/`0` keys)
+- [x] Zoom controls in sub-toolbar above frame view (Zoom +/Zoom -/Zoom Fit + `+`/`-`/`0` keys)
+- [x] Picture aligned to top-left of viewport
 - [x] Frame navigator toolbar (First/Prev/Next/Last + frame spinbox + Go to POC)
 - [x] Status bar (file info, frame info, block selection)
 - [x] Keyboard shortcuts (arrows, Home/End, Ctrl+O/W, F5, M, +/-/0)
 - [x] NAL tree with coding hierarchy (Slice -> CTU -> CU -> PU/TU)
+- [x] VPS/SPS/PPS NALs show parsed syntax fields as children
+- [x] CU chains flattened (split-only CUs skipped, leaf CUs promoted to CTU level)
+- [x] Tree columns auto-resize on load, then lock to Interactive; default collapsed
+- [x] Type/Offset/Size columns populated for CTU/CU/PU/TU (address, QP, inter_dir, CBF, position, dimensions)
 - [x] Bidirectional tree <-> picture selection sync
+- [x] Tree click uses exact block type level (not AUTO) for correct selection
 - [x] 9 inspector tabs
 
 ### Data Model
@@ -2419,6 +2494,7 @@ All 9 milestones are complete. 38+ git commits. 175 tests, all passing.
 - [x] C++ TraceWriter (Header, PictureData, CTUData, CUData, PUData, TUData, MVData, ModeCandidate)
 - [x] C++ TraceCollector (decoder: CU/PU/TU tree, coefficients, recon samples from getPicYuvRec)
 - [x] C++ EncTraceCollector (encoder: original samples from getPicYuvOrg, mode candidates)
+- [x] Coefficient extraction using block position (x,y) relative to CTU origin for correct buffer offset
 - [x] Python TraceReader (lazy loading, zstd/raw msgpack auto-detection)
 - [x] Python trace schema with full model <-> trace round-trip
 
@@ -2438,6 +2514,7 @@ All 9 milestones are complete. 38+ git commits. 175 tests, all passing.
 - [x] Prediction (intra mode, inter MV, ref indices, data source label)
 - [x] Transform (8-stage pipeline: original -> reconstruction)
 - [x] Coefficients (luma/Cb/Cr, quantized + inverse-quant, matrix + image view)
+- [x] All inspector panels always update on block selection (CU shows both prediction + transform; PU shows transform from parent CU; TU shows prediction from parent CU)
 - [x] Reconstruction (per-block Y/Cb/Cr crop from decoded YUV)
 - [x] References (L0/L1 reference picture display, block highlight via MV offset)
 - [x] Search (encoder mode candidates table with RD cost/bits/distortion/SATD/SAD, BEST highlight)

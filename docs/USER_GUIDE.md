@@ -114,40 +114,88 @@ Closes the current bitstream and trace, clears all panels.
 
 ## 3. NAL Tree (Left Panel)
 
-The left panel shows the HEVC syntax hierarchy:
+The left panel shows the HEVC syntax hierarchy. NAL units are grouped
+by type (VPS, SPS, PPS, Slice, etc.). After loading, only the top-level
+groups are expanded by default — click to expand any group or NAL unit.
+
+### VPS / SPS / PPS Syntax Fields
+
+Expanding a VPS, SPS, or PPS NAL unit shows its parsed syntax fields:
 
 ```
-Bitstream
- ├─ VPS
- ├─ SPS
- ├─ PPS
- ├─ IDR_W_RADL     POC=0
- │   └─ Slice 0
- │       ├─ CTU (0,0)
- │       │   ├─ CU
- │       │   │   ├─ PU
- │       │   │   └─ TU
- │       │   └─ CU
- │       └─ CTU (64,0)
- ├─ TRAIL_R        POC=4
- └─ ...
+VPS_NUT #0
+  vps_id: 0
+  vps_max_layers: 1
+  temporal_id_nesting: True
+  profile_idc: 1
+  ...
+SPS_NUT #0
+  sps_id: 0
+  pic_width: 64
+  pic_height: 64
+  bit_depth_luma: 8
+  ctu_size: 64
+  ...
+PPS_NUT #0
+  pps_id: 0
+  init_qp: 26
+  sign_data_hiding: True
+  ...
 ```
+
+### Coding Tree (VCL NALs)
+
+The current frame's VCL NAL (IDR, TRAIL_R, etc.) shows the coding
+hierarchy when expanded. CU chains are flattened — split-only CUs
+(those with no PU/TU) are skipped, so leaf CUs appear directly under
+the CTU:
+
+```
+IDR_W_RADL #0
+  Slice 0           [I]   [POC=0]
+    CTU (0,0) 64x64 [0]   [0,0]    [64x64]
+      CU (0,0) 32x32 INTRA  [QP32] [0,0]    [32x32]
+        PU (0,0) 32x32 INTRA        [L0]   [0,0]    [32x32]
+        TU (0,0) 32x32 cbf=1   [Y1C0Cr0]   [0,0]    [32x32]
+      CU (32,0) 16x16 INTRA [QP32] [32,0]  [16x16]
+        PU (32,0) 16x16 INTRA       [L0]   [32,0]  [16x16]
+        TU (32,0) 16x16 cbf=1  [Y1C0Cr0]   [32,0]  [16x16]
+```
+
+### Tree Columns
+
+| Column | Content |
+|--------|---------|
+| NAL Unit | Item name (NAL type, syntax field, or block label) |
+| Type | Block type info (address, QP, inter_dir, CBF, slice type, or field value) |
+| Offset | Position (x,y) or POC |
+| Size | Dimensions (WxH) |
+
+Columns auto-resize to fit all content on load, then stay fixed during
+the session. You can manually drag column dividers to resize.
 
 ### Selecting Items
 
 - **Click a NAL unit** (VPS, SPS, PPS, IDR, TRAIL_R, etc.) to view its
   raw hex dump in the **Raw** inspector tab.
 - **Click a CTU, CU, PU, or TU** to highlight it in the central frame
-  view and update all inspector tabs.
+  view and update all inspector tabs (Syntax, Prediction, Transform,
+  Coefficients, etc.).
 - Selecting a coding block in the tree also scrolls and highlights it
   in the picture.
 - Clicking a block in the picture also selects the corresponding tree
   item (bidirectional sync).
+- When a **CU** is selected, both prediction (from its first PU) and
+  transform (from its first TU) panels are updated.
+- When a **PU** is selected, the transform panel shows the first TU
+  from the same parent CU.
+- When a **TU** is selected, the prediction panel shows the first PU
+  from the same parent CU.
 
 ### VCL NAL Units and Frame Navigation
 
 Clicking a VCL NAL unit (IDR, TRAIL_R, etc.) in the tree will navigate
-to the corresponding decoded frame.
+to the corresponding decoded frame and update the coding tree.
 
 ---
 
@@ -157,6 +205,8 @@ The central area displays the decoded HEVC picture.
 
 ### Zoom Controls
 
+Zoom buttons are in a sub-toolbar directly above the frame view:
+
 | Action | How |
 |--------|-----|
 | Zoom in | **Zoom +** button, `+` or `=` key, or mouse wheel up |
@@ -164,7 +214,7 @@ The central area displays the decoded HEVC picture.
 | Fit frame to viewport | **Zoom Fit** button or `0` key |
 | Zoom to a specific block | Double-click the block |
 
-Mouse wheel zoom anchors at the cursor position for natural focus.
+The decoded picture is aligned to the top-left of the viewport.
 
 ### Pan
 
@@ -186,7 +236,8 @@ show the selected block's coding information.
 
 ## 5. Overlay Toolbar
 
-The top toolbar contains overlay mode buttons:
+The top toolbar contains overlay mode buttons (zoom controls are in a
+separate sub-toolbar above the frame view):
 
 ### Structure Overlays (exclusive)
 
@@ -235,7 +286,10 @@ The status bar shows the current frame index, POC, and slice type.
 
 ## 7. Inspector Tabs (Right Panel)
 
-The right panel has 9 tabs:
+The right panel has 9 tabs. All tabs update simultaneously when a block
+is selected — selecting a CU shows both prediction (from its first PU)
+and transform (from its first TU); selecting a PU or TU also shows the
+complementary panel from the same parent CU.
 
 ### Syntax
 
