@@ -84,15 +84,13 @@ class Picture:
         self, x: int, y: int, cus: list[CU]
     ) -> CU | None:
         for cu in cus:
-            if not self._point_in_rect(x, y, cu.x, cu.y, cu.width, cu.height):
-                continue
-
             if cu.children:
                 child = self._find_cu_recursive(x, y, cu.children)
                 if child is not None:
                     return child
 
-            return cu
+            if self._point_in_rect(x, y, cu.x, cu.y, cu.width, cu.height):
+                return cu
 
         return None
 

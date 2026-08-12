@@ -440,12 +440,11 @@ class MainWindow(QMainWindow):
 
     def _find_cu_containing(self, cus: list[CU], x: int, y: int) -> CU | None:
         for cu in cus:
-            if not (cu.x <= x < cu.x + cu.width and cu.y <= y < cu.y + cu.height):
-                continue
             child = self._find_cu_containing(cu.children, x, y)
             if child is not None:
                 return child
-            return cu
+            if cu.x <= x < cu.x + cu.width and cu.y <= y < cu.y + cu.height:
+                return cu
         return None
 
     def _select_tree_item_for_block(self, x: int, y: int) -> None:
