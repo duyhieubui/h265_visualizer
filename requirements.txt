@@ -1,0 +1,4 @@
+PyQt6>=6.6
+numpy>=1.26
+msgpack>=1.0
+zstandard>=0.22

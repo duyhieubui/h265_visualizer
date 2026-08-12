@@ -7,13 +7,11 @@
 
 ## Build Prerequisites
 
-- **CMake** >= 3.5
-- **C++11 compiler** (MSVC, GCC, or Clang)
-- **msgpack-c** (for trace serialization) — not yet linked
-- **libzstd** (for trace compression) — not yet linked
-
-On Windows: install Visual Studio with C++ workload and CMake
-(either via VS installer or standalone from cmake.org).
+- **CMake** >= 3.5 (tested with CMake 4.4.2)
+- **GCC** >= 13 (tested with MinGW GCC 16.1.0 on Windows)
+- No external msgpack-c or libzstd required — the trace writer uses a
+  built-in `MsgpackBuffer` class that emits raw msgpack. zstd compression
+  is applied on the Python side by `TraceReader`.
 
 ## Setup
 
@@ -27,16 +25,22 @@ git clone --branch HM-18.0 --depth 1 https://vcgit.hhi.fraunhofer.de/jvet/HM.git
 
 ## Apply Patches
 
+Patches are applied directly to the HM source tree. They live in
+`hm/patches/`:
+
 ```bash
 cd third_party/HM
 
-# CMake integration (adds TraceWriter.cpp to TLibCommon build)
+# 1. CMake integration (adds TraceWriter/TraceCollector to TLibCommon build)
 git apply ../../hm/patches/cmake_trace_integration.patch
 
-# Decoder instrumentation
+# 2. GCC 16 compatibility (suppresses warnings-as-errors for array-bounds etc.)
+git apply ../../hm/patches/gcc16_compat.patch
+
+# 3. Decoder instrumentation
 git apply ../../hm/patches/decoder_trace.patch
 
-# Encoder instrumentation (apply LAST, after decoder flow works)
+# 4. Encoder instrumentation (apply LAST, after decoder flow works)
 git apply ../../hm/patches/encoder_trace.patch
 ```
 
@@ -46,26 +50,51 @@ git apply ../../hm/patches/encoder_trace.patch
 # Using setup script:
 python hm/setup_hm.py build
 
-# Or manually:
-cmake -S third_party/HM -B build/hm -DCMAKE_BUILD_TYPE=Release
-cmake --build build/hm
+# Or manually (Windows / MinGW):
+cmake -S third_party/HM -B build/hm -G "MinGW Makefiles" ^
+  -DCMAKE_C_COMPILER=gcc ^
+  -DCMAKE_CXX_COMPILER=g++ ^
+  -DCMAKE_MAKE_PROGRAM=<path-to-mingw32-make.exe>
+
+cmake --build build/hm --config Release
 ```
 
-HM executables (TAppDecoder, TAppEncoder) are placed under `build/hm/`.
+HM executables are placed under:
+```
+third_party/HM/bin/mgwmake/gcc-mingw-16.1/x86_64/release/
+```
+
+Key executables:
+- `TAppDecoder.exe` — HEVC decoder with trace output
+- `TAppEncoder.exe` — HEVC encoder with trace output
+
+> **Note:** MinGW runtime DLLs are not in the exe directory. The Python
+> backend (`backend/hm_paths.py:get_hm_environment()`) adds the MinGW bin
+> directory to PATH when invoking HM subprocesses.
 
 ## Patches
 
-Custom tracing patches live in `hm/patches/`:
-- `cmake_trace_integration.patch` — adds TraceWriter to HM CMake build
-- `decoder_trace.patch` — decoder instrumentation (verified HM-18.0 function names)
-- `encoder_trace.patch` — encoder instrumentation (RDO/mode-search)
+| Patch | Purpose |
+|-------|---------|
+| `cmake_trace_integration.patch` | Adds TraceWriter/TraceCollector/EncTraceCollector to HM CMake build |
+| `gcc16_compat.patch` | Suppresses GCC 16 warnings-as-errors (array-bounds, stringop-overflow, unused-but-set-variable) |
+| `decoder_trace.patch` | Decoder instrumentation: CU/PU/TU tree, coefficients, reconstruction samples |
+| `encoder_trace.patch` | Encoder instrumentation: original samples, mode candidates with RD cost/bits/distortion |
 
 ## Trace Writer
 
-The trace writer interface is in `hm/trace/TraceWriter.{h,cpp}`.
-It emits msgpack+zstd trace files (`.hmtrace`) that the Python
-`TraceReader` consumes. The writer implements a minimal binary encoder
-and will be linked against msgpack-c and libzstd in production builds.
+C++ trace files in `hm/trace/`:
+
+| File | Purpose |
+|------|---------|
+| `TraceWriter.h` | Trace structs (Header, MVData, PUData, TUData, ModeCandidate, CUData, CTUData, PictureData) + TraceWriter class |
+| `TraceWriter.cpp` | `MsgpackBuffer` encoder with `write_bin_raw`, `encode_array_i16`, all `encode_*` functions |
+| `TraceCollector.cpp` | Decoder-side CU/PU/TU collection + reconstruction samples from `getPicYuvRec()` |
+| `EncTraceCollector.cpp` | Encoder-side mode decision + original samples from `getPicYuvOrg()`, `collectEncCU`/`collectEncCTU` |
+
+The trace writer emits raw msgpack (no zstd). The Python `TraceReader`
+(`backend/trace_reader.py`) auto-detects zstd vs raw msgpack via magic
+bytes `0x28 0xB5 0x2F 0xFD` and decompresses transparently.
 
 ## Instrumentation Points (HM-18.0)
 
@@ -73,15 +102,13 @@ Verified against HM-18.0 source:
 
 | Function | File | Purpose |
 |----------|------|---------|
-| `TDecTop::decode()` | TDecTop.cpp:843 | NAL unit dispatch |
-| `TDecSlice::decompressSlice()` | TDecSlice.cpp:71 | CTU decode loop |
-| `TDecCu::decodeCtu()` | TDecCu.cpp:142 | Entropy-decode CTU |
-| `TDecCu::decompressCtu()` | TDecCu.cpp:162 | Reconstruct CTU |
-| `TDecCu::xDecodeCU()` | TDecCu.cpp:189 | Recursive CU decode |
-| `TDecEntropy::decodeSkipFlag()` | TDecEntropy.cpp:58 | Skip flag |
-| `TDecEntropy::decodePredMode()` | TDecEntropy.cpp:102 | Pred mode (I/P/B) |
-| `TDecEntropy::decodeIntraDirModeLuma()` | TDecEntropy.cpp:153 | Intra luma mode |
-| `TDecEntropy::decodeMvdPU()` | TDecEntropy.cpp:352 | Motion vector diff |
-| `TDecEntropy::decodeCoeff()` | TDecEntropy.cpp:638 | Coefficients |
-| `TComPrediction::motionCompensation()` | TComPrediction.cpp:495 | MC |
-| `TComTrQuant::invTransformNxN()` | TComTrQuant.cpp:1537 | Inverse transform |
+| `TDecTop::decode()` | TDecTop.cpp | NAL unit dispatch |
+| `TDecSlice::decompressSlice()` | TDecSlice.cpp | CTU decode loop |
+| `TDecCu::decompressCtu()` | TDecCu.cpp | Reconstruct CTU |
+| `TDecCu::xDecodeCU()` | TDecCu.cpp | Recursive CU decode |
+| `TEncCu::xCompressCU()` | TEncCu.cpp | Recursive CU compression + mode decision |
+| `TEncSlice::compressSlice()` | TEncSlice.cpp | CTU encode loop |
+| `TComPic::getPicYuvRec()` | TComPic.h | Decoder reconstruction samples |
+| `TComPic::getPicYuvOrg()` | TComPic.h | Encoder original input samples |
+| `TComPicYuv::getStride(ComponentID)` | TComPicYuv.h | Sample stride per component |
+| `TComPicYuv::getAddr(ComponentID)` | TComPicYuv.h | Sample base address per component |
