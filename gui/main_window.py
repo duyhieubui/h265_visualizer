@@ -184,6 +184,7 @@ class MainWindow(QMainWindow):
             OverlayMode.DEPTH_HEATMAP,
             OverlayMode.PRED_MODE_MAP,
             OverlayMode.BIT_COST_MAP,
+            OverlayMode.MV_MAP,
         ]:
             act = QAction(mode.name, self)
             act.setCheckable(True)
@@ -404,6 +405,13 @@ class MainWindow(QMainWindow):
         try:
             self._backend = HMDecoderBackend()
             self._backend.open(path, trace_path=trace_path)
+            if trace_path is not None:
+                from backend.correlation import check_correlation
+                if not check_correlation(path, trace_path):
+                    self.status.showMessage(
+                        f"WARNING: Trace hash mismatch — trace may not "
+                        f"correspond to this bitstream"
+                    )
             count = self._backend.picture_count()
             self.navigator.set_frame_count(count)
             if count > 0:

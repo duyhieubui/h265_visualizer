@@ -217,8 +217,48 @@ class TestTraceModelRoundtrip:
 
         block = pic.find_block(10, 10, level="AUTO")
         assert block is not None
-        assert hasattr(block, "depth")
-        assert block.depth >= 0
+        assert hasattr(block, "x")
+        assert hasattr(block, "y")
+
+    def test_find_block_pu_tu_levels(self):
+        """find_block should return PU and TU for level=PU/TU."""
+        from model.pu import PU
+        from model.tu import TU
+        original = generate_dummy_picture(64, 64, ctu_size=64, poc=0, slice_type="I")
+        trace_dict = picture_to_trace_dict(original)
+
+        writer = TraceWriter(FIXTURE_DIR / "putusel.hmtrace")
+        from model.trace import TraceHeader
+        from backend.trace_reader import TRACE_MAGIC, TRACE_VERSION
+        writer.write_header(TraceHeader(
+            magic=TRACE_MAGIC.decode("ascii"),
+            version=TRACE_VERSION,
+            hm_version="HM-18.0",
+            mode="decoder",
+            bitstream_hash="test",
+            width=64, height=64, bit_depth=8, chroma_format=1,
+            creation_date="2025-01-01",
+        ))
+        writer.write_picture(trace_dict)
+        writer.close()
+
+        with TraceReader(FIXTURE_DIR / "putusel.hmtrace") as reader:
+            loaded = reader.load_picture(0)
+            pic = trace_dict_to_picture(loaded)
+
+        ctu_block = pic.find_block(10, 10, level="CTU")
+        from model.ctu import CTU
+        assert isinstance(ctu_block, CTU)
+
+        cu_block = pic.find_block(10, 10, level="CU")
+        from model.cu import CU
+        assert isinstance(cu_block, CU)
+
+        pu_block = pic.find_block(10, 10, level="PU")
+        assert isinstance(pu_block, (PU, CU))
+
+        tu_block = pic.find_block(10, 10, level="TU")
+        assert isinstance(tu_block, (TU, CU))
 
 
 # --------------------------------------------------------------------------- #

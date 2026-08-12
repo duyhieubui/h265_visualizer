@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from model.ctu import CTU
+from model.cu import CU
+from model.pu import PU
+from model.tu import TU
 from model.data_source import DataSource
 
 
@@ -31,7 +34,7 @@ class Picture:
 
     def find_block(
         self, x: int, y: int, level: str = "AUTO"
-    ) -> CTU | CU | None:
+    ) -> CTU | CU | PU | TU | None:
         """Find the block at the given pixel coordinates.
 
         level: "CTU", "CU", "PU", "TU", or "AUTO" (smallest containing block).
@@ -48,8 +51,22 @@ class Picture:
                 return ctu
             if level == "CU":
                 return cu
-            if level == "AUTO":
-                return cu
+
+            if level in ("PU", "AUTO"):
+                pu = self._find_pu(x, y, cu)
+                if pu is not None:
+                    if level == "PU":
+                        return pu
+                    tu = self._find_tu(x, y, cu)
+                    if tu is not None:
+                        return tu
+                    return pu
+
+            if level == "TU":
+                tu = self._find_tu(x, y, cu)
+                if tu is not None:
+                    return tu
+
             return cu
 
         return None
@@ -77,4 +94,18 @@ class Picture:
 
             return cu
 
+        return None
+
+    @staticmethod
+    def _find_pu(x: int, y: int, cu: CU) -> PU | None:
+        for pu in cu.pus:
+            if Picture._point_in_rect(x, y, pu.x, pu.y, pu.width, pu.height):
+                return pu
+        return None
+
+    @staticmethod
+    def _find_tu(x: int, y: int, cu: CU) -> TU | None:
+        for tu in cu.tus:
+            if Picture._point_in_rect(x, y, tu.x, tu.y, tu.width, tu.height):
+                return tu
         return None

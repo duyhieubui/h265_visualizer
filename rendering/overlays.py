@@ -132,3 +132,55 @@ def _fill_cu_bit_cost(canvas: np.ndarray, cu: CU, max_cost: int) -> None:
 
     for child in cu.children:
         _fill_cu_bit_cost(canvas, child, max_cost)
+
+
+def render_mv_map(picture: Picture) -> np.ndarray:
+    """Generate a motion-vector magnitude heatmap (H, W, 3) uint8 array.
+
+    Colors blocks by MV length: black=zero (intra/no MV), green=small, red=large.
+    """
+    h, w = picture.height, picture.width
+    canvas = np.zeros((h, w, 3), dtype=np.uint8)
+
+    max_mag = 1.0
+    for ctu in picture.ctus:
+        for cu in ctu.cus:
+            mag = _max_mv_magnitude(cu)
+            if mag > max_mag:
+                max_mag = mag
+
+    for ctu in picture.ctus:
+        for cu in ctu.cus:
+            _fill_cu_mv(canvas, cu, max_mag)
+
+    return canvas
+
+
+def _max_mv_magnitude(cu: CU) -> float:
+    """Get the max MV magnitude in a CU (0 for intra)."""
+    max_mag = 0.0
+    for pu in cu.pus:
+        if pu.mv_l0 is not None:
+            mag = (pu.mv_l0.x_pixels ** 2 + pu.mv_l0.y_pixels ** 2) ** 0.5
+            if mag > max_mag:
+                max_mag = mag
+        if pu.mv_l1 is not None:
+            mag = (pu.mv_l1.x_pixels ** 2 + pu.mv_l1.y_pixels ** 2) ** 0.5
+            if mag > max_mag:
+                max_mag = mag
+    for child in cu.children:
+        mag = _max_mv_magnitude(child)
+        if mag > max_mag:
+            max_mag = mag
+    return max_mag
+
+
+def _fill_cu_mv(canvas: np.ndarray, cu: CU, max_mag: float) -> None:
+    mag = _max_mv_magnitude(cu)
+    norm = mag / max_mag if max_mag > 0 else 0.0
+    r = int(255 * norm)
+    g = int(255 * (1 - norm))
+    canvas[cu.y : cu.y + cu.height, cu.x : cu.x + cu.width] = [r, g, 0]
+
+    for child in cu.children:
+        _fill_cu_mv(canvas, child, max_mag)

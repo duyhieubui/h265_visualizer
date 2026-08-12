@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import Enum, auto
 
 import numpy as np
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -32,6 +32,7 @@ class OverlayMode(Enum):
     DEPTH_HEATMAP = auto()
     PRED_MODE_MAP = auto()
     BIT_COST_MAP = auto()
+    MV_MAP = auto()
 
 
 _OVERLAY_COLORS = {
@@ -100,6 +101,7 @@ class FrameScene(QGraphicsScene):
             render_depth_heatmap,
             render_pred_mode_map,
             render_bit_cost_map,
+            render_mv_map,
         )
 
         if self._overlay_mode == OverlayMode.QP_HEATMAP:
@@ -108,6 +110,8 @@ class FrameScene(QGraphicsScene):
             heatmap = render_depth_heatmap(self._picture)
         elif self._overlay_mode == OverlayMode.BIT_COST_MAP:
             heatmap = render_bit_cost_map(self._picture)
+        elif self._overlay_mode == OverlayMode.MV_MAP:
+            heatmap = render_mv_map(self._picture)
         else:
             heatmap = render_pred_mode_map(self._picture)
 
@@ -201,9 +205,9 @@ class FrameScene(QGraphicsScene):
         a1 = angle + np.pi - 0.4
         a2 = angle + np.pi + 0.4
         poly = QPolygonF()
-        poly.append(ex + arrow_len * np.cos(a1), ey + arrow_len * np.sin(a1))
-        poly.append(ex, ey)
-        poly.append(ex + arrow_len * np.cos(a2), ey + arrow_len * np.sin(a2))
+        poly.append(QPointF(ex + arrow_len * np.cos(a1), ey + arrow_len * np.sin(a1)))
+        poly.append(QPointF(ex, ey))
+        poly.append(QPointF(ex + arrow_len * np.cos(a2), ey + arrow_len * np.sin(a2)))
         painter.drawPolyline(poly)
 
 
