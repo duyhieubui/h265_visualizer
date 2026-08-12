@@ -309,7 +309,7 @@ class ModeCandidate:
     distortion: int = 0
     sad: int = 0
     satd: int = 0
-    lamdba: float = 0.0
+    rd_lambda: float = 0.0
     rd_cost: float = 0.0
     candidate_rank: int = 0
     selected_flag: bool = False
@@ -332,7 +332,7 @@ class ModeCandidate:
             "distortion": self.distortion,
             "sad": self.sad,
             "satd": self.satd,
-            "lambda": self.lamdba,
+            "lambda": self.rd_lambda,
             "rd_cost": self.rd_cost,
             "candidate_rank": self.candidate_rank,
             "selected_flag": self.selected_flag,
@@ -356,7 +356,7 @@ class ModeCandidate:
             distortion=d.get("distortion", 0),
             sad=d.get("sad", 0),
             satd=d.get("satd", 0),
-            lamdba=d.get("lambda", 0.0),
+            rd_lambda=d.get("lambda", 0.0),
             rd_cost=d.get("rd_cost", 0.0),
             candidate_rank=d.get("candidate_rank", 0),
             selected_flag=d.get("selected_flag", False),

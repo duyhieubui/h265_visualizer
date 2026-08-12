@@ -236,7 +236,7 @@ static void encode_mode_candidate(MsgpackBuffer& buf, const ModeCandidate& mc) {
     buf.write_str("distortion");        buf.write_i32(mc.distortion);
     buf.write_str("sad");               buf.write_i32(mc.sad);
     buf.write_str("satd");              buf.write_i32(mc.satd);
-    buf.write_str("lambda");            buf.write_f64(mc.lamdba);
+    buf.write_str("lambda");            buf.write_f64(mc.rd_lambda);
     buf.write_str("rd_cost");           buf.write_f64(mc.rd_cost);
     buf.write_str("candidate_rank");    buf.write_i32(mc.candidate_rank);
     buf.write_str("selected_flag");     buf.write_bool(mc.selected_flag);

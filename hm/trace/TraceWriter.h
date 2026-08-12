@@ -85,13 +85,13 @@ struct ModeCandidate {
     int distortion;
     int sad;
     int satd;
-    double lamdba;
+    double rd_lambda;
     double rd_cost;
     int candidate_rank;
     bool selected_flag;
 
     ModeCandidate() : intra_mode(-1), ref_idx(-1), mv(NULL), mvp_idx(-1),
-        bits(0), distortion(0), sad(0), satd(0), lamdba(0.0),
+        bits(0), distortion(0), sad(0), satd(0), rd_lambda(0.0),
         rd_cost(0.0), candidate_rank(0), selected_flag(false) {}
 };
 

@@ -121,7 +121,7 @@ ModeCandidate collectBestMode(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth)
     mc.distortion = (int)pCtu->getTotalDistortion();
     mc.sad = 0;
     mc.satd = 0;
-    mc.lamdba = 0.0;
+    mc.rd_lambda = 0.0;
     mc.rd_cost = pCtu->getTotalCost();
     mc.candidate_rank = 0;
     mc.selected_flag = true;
