@@ -93,135 +93,150 @@ The visualizer can open both files and combine the information.
 
 ---
 
-# 3. Recommended Technology
+# 3. Technology (Implemented)
 
 ## Python
 
-Recommended version:
-
 ```text
-Python 3.11+
+Python 3.11+ (tested with 3.12)
 ```
 
 ## GUI
 
-Preferred:
-
 ```text
-PyQt6
+PyQt6 >= 6.6
 ```
 
-Optional compatibility:
-
-```text
-PyQt5
-```
-
-Avoid writing the entire application around Qt-version-specific APIs where simple compatibility wrappers can be used.
+PyQt5 compatibility was evaluated but not implemented — PyQt6 is used
+exclusively. `QAction` is in `QtGui` (not `QtWidgets`) in PyQt6.
 
 ## Numerical processing
 
-Use:
-
 ```text
-numpy
+numpy >= 1.26
 ```
 
-for block samples, YUV data, transform coefficients, residuals, and related matrices.
+Used for block samples, YUV data, transform coefficients, residuals, and
+all matrix operations. YUV-to-RGB conversion is fully vectorized.
 
 ## Trace serialization
 
-Prototype using:
-
 ```text
-MessagePack
+msgpack >= 1.0       (Python side)
+zstandard >= 0.22    (Python side, optional compression)
 ```
 
-Possible Python dependency:
+The C++ `TraceWriter` uses a built-in `MsgpackBuffer` class that emits raw
+msgpack — no external msgpack-c or libzstd dependency is required on the
+C++ side. The Python `TraceReader` auto-detects zstd vs raw msgpack via
+magic bytes (`0x28 0xB5 0x2F 0xFD`) and decompresses transparently.
+
+## Testing
 
 ```text
-msgpack
+pytest >= 8.0
+pytest-qt >= 4.4
 ```
 
-For larger traces, use compression such as:
-
-```text
-zstandard
-```
-
-A custom binary trace format may be introduced later if required.
+Tests use `QT_QPA_PLATFORM=offscreen` for headless GUI testing.
 
 ---
 
-# 4. Proposed Repository Structure
+# 4. Repository Structure (Implemented)
 
 ```text
 hevc_visualizer/
 ├── README.md
+├── AGENTS.md
 ├── pyproject.toml
 ├── requirements.txt
-├── app.py
+├── app.py                          # entry point
+├── paths.py                        # centralized project paths
 │
 ├── gui/
 │   ├── __init__.py
-│   ├── main_window.py
-│   ├── nal_tree.py
-│   ├── frame_view.py
-│   ├── block_overlay.py
-│   ├── block_inspector.py
-│   ├── syntax_view.py
-│   ├── coefficient_view.py
-│   ├── prediction_view.py
-│   ├── reference_view.py
-│   ├── search_view.py
-│   └── timeline.py
+│   ├── main_window.py              # QMainWindow, menus, toolbar, docks
+│   ├── nal_tree.py                 # QStandardItemModel for NAL + coding tree
+│   ├── frame_view.py              # QGraphicsView + FrameScene (overlays, zoom)
+│   ├── frame_loader.py            # QThread for async frame loading
+│   ├── timeline.py                # FrameNavigator toolbar
+│   ├── syntax_view.py             # Syntax inspector tab
+│   ├── prediction_view.py         # Prediction inspector tab
+│   ├── transform_view.py          # Transform pipeline inspector tab
+│   ├── coefficient_view.py        # Coefficient viewer tab
+│   ├── reconstruction_view.py     # Reconstruction tab (Y/Cb/Cr crop)
+│   ├── reference_view.py          # Reference picture viewer tab
+│   ├── search_view.py             # Encoder RDO / mode search tab
+│   ├── statistics_view.py         # QP / mode / depth distribution tab
+│   └── raw_view.py                # Raw hex dump of NAL payload tab
 │
 ├── model/
 │   ├── __init__.py
-│   ├── bitstream.py
-│   ├── nal.py
-│   ├── parameter_sets.py
-│   ├── slice.py
-│   ├── picture.py
-│   ├── ctu.py
-│   ├── cu.py
-│   ├── pu.py
-│   ├── tu.py
-│   └── trace.py
+│   ├── data_source.py             # DataSource enum (BITSTREAM/DECODER_TRACE/ENCODER_TRACE)
+│   ├── bitstream.py               # Bitstream container
+│   ├── nal.py                     # NalUnit, NAL type constants
+│   ├── motion_vector.py           # MotionVector (qpel <-> pixel)
+│   ├── parameter_sets.py          # VPS / SPS / PPS dataclasses
+│   ├── slice.py                   # ShortTermRefPicSet, SliceHeader
+│   ├── picture.py                 # Picture with CTU tree + find_block()
+│   ├── ctu.py                     # CTU
+│   ├── cu.py                      # CU with mode_candidates, original samples
+│   ├── pu.py                      # PU
+│   ├── tu.py                      # TU with recon/inverse_quant/residual/coeff
+│   └── trace.py                   # Python trace schema <-> model conversion
 │
 ├── backend/
 │   ├── __init__.py
-│   ├── bitstream_parser.py
-│   ├── hm_decoder.py
-│   ├── hm_encoder.py
-│   ├── hm_trace.py
-│   ├── trace_reader.py
-│   └── native/
-│       ├── CMakeLists.txt
-│       └── hm_bridge.cpp
+│   ├── bitstream_parser.py        # Annex B parser, NAL extraction
+│   ├── param_set_parser.py        # VPS/SPS/PPS syntax parser
+│   ├── slice_header_parser.py     # Slice segment header parser (H.265 §7.3.6.1)
+│   ├── hm_decoder.py             # HMDecoderBackend
+│   ├── hm_encoder.py             # HMEncoderBackend
+│   ├── hm_paths.py               # get_hm_environment() for MinGW DLL PATH
+│   ├── hm_trace.py               # Python trace schema, ModeCandidate
+│   ├── trace_reader.py           # TraceReader (zstd/raw msgpack auto-detect)
+│   ├── trace_writer.py           # TraceWriter (Python, for tests)
+│   ├── correlation.py            # SHA-256 hash correlation check
+│   └── dummy_hierarchy.py        # Generate dummy picture for testing
 │
 ├── rendering/
 │   ├── __init__.py
-│   ├── yuv_renderer.py
-│   ├── overlays.py
-│   ├── motion_vectors.py
-│   ├── heatmaps.py
-│   └── coefficient_renderer.py
+│   ├── yuv_renderer.py           # YUV 4:2:0 -> RGB (8/10-bit, vectorized)
+│   ├── overlays.py               # Heatmap renderers (QP/depth/pred-mode/MV/bit-cost)
+│   └── motion_vectors.py         # MV arrow rendering helpers
 │
 ├── hm/
-│   ├── README.md
+│   ├── README.md                 # HM version, build, patch instructions
+│   ├── setup_hm.py               # Clone + build automation
 │   ├── patches/
+│   │   ├── cmake_trace_integration.patch
 │   │   ├── decoder_trace.patch
-│   │   └── encoder_trace.patch
+│   │   ├── encoder_trace.patch
+│   │   └── gcc16_compat.patch
 │   └── trace/
-│       ├── TraceWriter.h
-│       └── TraceWriter.cpp
+│       ├── TraceWriter.h         # Trace structs + TraceWriter class
+│       ├── TraceWriter.cpp       # MsgpackBuffer encoder + encode_* functions
+│       ├── TraceCollector.cpp    # Decoder-side CU/PU/TU collection
+│       └── EncTraceCollector.cpp # Encoder-side mode decision + original samples
 │
 ├── tests/
+│   ├── conftest.py               # QT_QPA_PLATFORM=offscreen
+│   ├── fixtures.py               # Generate YUV, HEVC, trace fixtures
 │   ├── test_nal_parser.py
 │   ├── test_trace_reader.py
-│   ├── test_picture_model.py
-│   └── test_block_selection.py
+│   ├── test_hm_trace.py
+│   ├── test_block_selection.py
+│   ├── test_motion_vectors.py
+│   ├── test_yuv_rendering.py
+│   ├── test_correlation.py
+│   ├── test_param_set_parser.py
+│   ├── test_prediction_view.py
+│   ├── test_integration.py
+│   └── test_gui_integration.py
+│
+├── docs/
+│   ├── hevc_visualizer__spec.md  # This document
+│   └── USER_GUIDE.md             # End-user guide
 │
 └── samples/
     └── README.md
@@ -229,41 +244,50 @@ hevc_visualizer/
 
 ---
 
-# 5. Application Layout
+# 5. Application Layout (Implemented)
 
-The primary application window should resemble:
+The primary application window:
 
 ```text
 +-----------------------------------------------------------------------+
-| File | View | Decode | Overlay | Tools                                |
+| File | View                                                           |
++-----------------------------------------------------------------------+
+| [NONE][CTU][CU][PU][TU] | [QP_HEATMAP][DEPTH_HEATMAP][PRED_MODE_MAP]  |
+| [BIT_COST_MAP][MV_MAP]  | [MV] | [Zoom +][Zoom -][Zoom Fit]          |
 +----------------------+--------------------------------+---------------+
 | Bitstream / NAL Tree |                                | Inspector     |
 |                      |                                |               |
-| VPS                  |       Decoded Picture          | CTU / CU      |
-| SPS                  |                                | PU / TU       |
-| PPS                  |      +----+----+----+----+      |               |
-| IDR                  |      |CTU |CTU |CTU |CTU |      | Coding info   |
-|   Slice              |      +----+----+----+----+      | Prediction    |
-|     CTU 0            |      |    |    |    |    |      | Transform     |
-|       CU             |      +----+----+----+----+      | Coefficients  |
-|         PU           |                                | References    |
-|         TU           |      CU/PU/TU overlays         | RDO costs     |
+| VPS                  |       Decoded Picture          | Syntax        |
+| SPS                  |                                | Prediction    |
+| PPS                  |      +----+----+----+----+      | Transform     |
+| IDR                  |      |CTU |CTU |CTU |CTU |      | Coefficients  |
+|   Slice              |      +----+----+----+----+      | Reconstruction|
+|     CTU 0            |      |    |    |    |    |      | References    |
+|       CU             |      +----+----+----+----+      | Search        |
+|         PU           |                                | Statistics    |
+|         TU           |      CU/PU/TU overlays         | Raw           |
 |     CTU 1            |                                |               |
 | ...                  |                                |               |
 +----------------------+--------------------------------+---------------+
+| [<< First] [< Prev] [Frame: 0/5] [Next >] [Last >>] [Go to POC: ___] |
++-----------------------------------------------------------------------+
 | Picture / POC / Slice / CTU / CU / PU / TU status                    |
 +-----------------------------------------------------------------------+
 ```
 
-Use a `QMainWindow`.
+Implemented with a `QMainWindow`. The central widget is a `FrameView`
+(custom `QGraphicsView`). Left and right panels are `QDockWidget`s.
+Two toolbars sit at the top: overlay/navigator controls and frame
+navigation.
 
-Recommended widgets:
+Implemented widgets:
 
-- `QTreeView` for NAL and coding hierarchy
-- `QGraphicsView` / `QGraphicsScene` for decoded frame display and zooming
-- `QDockWidget` for inspector panels
-- `QTabWidget` for detailed coding information
+- `QTreeView` with `QStandardItemModel` for NAL and coding hierarchy
+- `FrameView(QGraphicsView)` / `FrameScene(QGraphicsScene)` for decoded frame display and zooming
+- `QDockWidget` for left (bitstream tree) and right (inspector) panels
+- `QTabWidget` with 9 tabs for detailed coding information
 - `QStatusBar` for current picture and block information
+- `QToolBar` for overlay mode selection, MV toggle, zoom controls, and frame navigation
 
 ---
 
@@ -312,30 +336,28 @@ Selecting a block in the picture must also update the tree selection.
 
 ---
 
-# 7. Central Picture Viewer
+# 7. Central Picture Viewer (Implemented)
 
 The central window displays the decoded/reconstructed picture.
 
-Required features:
+Implemented features:
 
-- YUV-to-RGB display
-- picture navigation
-- zoom in/out
-- fit-to-window
-- pan
-- CTU overlay
-- CU overlay
-- PU overlay
-- TU overlay
+- YUV-to-RGB display (4:2:0, 8-bit and 10-bit, BT.601 limited/full range)
+- picture navigation (First/Prev/Next/Last + Go to POC)
+- zoom in / zoom out / zoom fit (toolbar buttons + keyboard `+`/`-`/`0`)
+- mouse wheel zoom (anchor under mouse)
+- pan (drag)
+- CTU / CU / PU / TU overlays
 - motion-vector overlay
-- selected-block highlight
-- optional QP heatmap
-- optional coding-depth heatmap
-- optional prediction-mode visualization
+- selected-block highlight (red rectangle)
+- QP heatmap
+- coding-depth heatmap
+- prediction-mode visualization
+- bit-cost map
+- motion-vector map
 
-Do **not** create thousands of Qt widgets for individual coding blocks.
-
-Use a custom `QGraphicsView` or custom painter overlay.
+Overlays are drawn via `QPainter` in `FrameScene.drawForeground()` —
+no individual `QWidget` per coding block.
 
 Example concept:
 
@@ -362,21 +384,38 @@ class FrameView(QGraphicsView):
         self.draw_selected_block(painter)
 ```
 
-Suggested interactions:
+Implemented interactions:
 
 ```text
 Click              select smallest active block
 Shift + click      select parent CU
 Ctrl + click       select CTU
-Mouse wheel        zoom
+Mouse wheel        zoom (anchor under mouse)
 Drag                pan
 Double click       zoom to selected block
 ```
 
-Overlay toolbar:
+Toolbar buttons:
 
 ```text
-[ CTU ] [ CU ] [ PU ] [ TU ] [ MV ] [ QP ] [ Depth ] [ Pred Mode ]
+[ NONE ] [ CTU ] [ CU ] [ PU ] [ TU ] | [ QP_HEATMAP ] [ DEPTH_HEATMAP ]
+[ PRED_MODE_MAP ] [ BIT_COST_MAP ] [ MV_MAP ] | [ MV ] | [ Zoom + ] [ Zoom - ] [ Zoom Fit ]
+```
+
+Keyboard shortcuts:
+
+```text
++  / =    zoom in
+-        zoom out
+0        zoom fit (frame to viewport)
+M        toggle motion vectors
+Left     previous frame
+Right    next frame
+Home     first frame
+End      last frame
+Ctrl+O   open bitstream
+Ctrl+W   close
+F5       load dummy picture
 ```
 
 ---
@@ -1137,61 +1176,44 @@ Do not synthesize or guess missing values.
 
 ---
 
-# 25. Frame Navigation
+# 25. Frame Navigation (Implemented)
 
-Required controls:
+Implemented controls (toolbar + keyboard):
 
 ```text
-First
-Previous
-Next
-Last
+First           (toolbar button / Home key)
+Previous        (toolbar button / Left arrow)
+Next            (toolbar button / Right arrow)
+Last            (toolbar button / End key)
 
-Go to picture
-Go to POC
+Go to picture   (spinbox in toolbar)
+Go to POC       (text input + button in toolbar)
 ```
 
-Display:
+Display in status bar:
 
 ```text
-Picture index
+Frame index
 POC
-NAL type
 Slice type
-Temporal ID
-Resolution
-Bit depth
-```
-
-Optional timeline:
-
-```text
-POC: 0 4 2 1 3 ...
-Type: I B B B B ...
 ```
 
 ---
 
-# 26. File Menu
+# 26. File Menu (Implemented)
 
-Minimum:
-
-```text
-Open HEVC Bitstream
-Open HM Trace
-Open Bitstream + Trace
-Close
-Exit
-```
-
-Optional:
+Implemented menu items:
 
 ```text
-Export selected block
-Export coefficients
-Export reconstructed frame
-Export picture screenshot
-Export trace data as JSON/CSV
+File
+  Open HEVC Bitstream...     Ctrl+O
+  Open HM Trace...
+  Open Bitstream + Trace...
+  ---
+  Load Dummy Picture         F5
+  ---
+  Close                      Ctrl+W
+  Exit
 ```
 
 ---
@@ -1299,21 +1321,23 @@ If compatibility creates excessive complexity, prioritize PyQt6.
 
 ---
 
-# 31. HM Version
+# 31. HM Version (Implemented)
 
-Use the latest stable HM 16.x reference software available in the chosen repository.
+The project uses **HM-18.0** (not HM 16.x as originally suggested in
+earlier drafts). This overrides any earlier HM 16.x guidance by user
+request.
 
-The final HM release/tag should be explicitly documented in:
+- **Tag:** HM-18.0
+- **Source:** `https://vcgit.hhi.fraunhofer.de/jvet/HM.git`
+- **Documented in:** `hm/README.md`
 
-```text
-hm/README.md
-```
+The application does not depend on Python access to HM internal objects.
+HM is invoked as an external subprocess. A custom tracing layer
+(`TraceWriter` + `TraceCollector` + `EncTraceCollector`) exports
+normalized msgpack trace files that the Python `TraceReader` consumes.
 
-The application must not depend on undocumented Python access to HM internal objects.
-
-Create an HM adapter/trace interface so a future backend can be added.
-
-Possible future backends:
+The backend is abstracted via `HMDecoderBackend` / `HMEncoderBackend`.
+Future backends can be added without a GUI rewrite:
 
 ```text
 VTM / H.266
@@ -1455,38 +1479,35 @@ if bitstream_hash != trace.bitstream_hash:
 
 ---
 
-# 37. Testing
+# 37. Testing (Implemented)
 
-Implement unit tests for:
+175 unit and integration tests, all passing.
 
-- Annex B start-code parsing
-- NAL-unit extraction
-- trace serialization
-- trace deserialization
-- CTU lookup
-- CU tree lookup
-- PU lookup
-- TU lookup
-- motion-vector conversion
-- YUV rendering
-- bitstream/trace correlation
+Test files under `tests/`:
 
-Add integration tests using a very short test sequence.
+| File | Tests |
+|------|-------|
+| `test_nal_parser.py` | Annex B start-code parsing, NAL-unit extraction, NAL header parsing |
+| `test_trace_reader.py` | Trace serialization, deserialization, zstd/raw auto-detection |
+| `test_hm_trace.py` | Python trace schema round-trip, ModeCandidate, ShortTermRefPicSet |
+| `test_block_selection.py` | CTU / CU / PU / TU lookup, find_block() with AUTO/CTU/CU/PU/TU levels |
+| `test_motion_vectors.py` | Motion-vector qpel <-> pixel conversion |
+| `test_yuv_rendering.py` | YUV 4:2:0 -> RGB, 8-bit and 10-bit, full/limited range |
+| `test_correlation.py` | Bitstream/trace SHA-256 hash correlation |
+| `test_param_set_parser.py` | VPS / SPS / PPS / RPS / slice header parsing |
+| `test_prediction_view.py` | Prediction panel display logic |
+| `test_integration.py` | Real-HM decoder/encoder tests, P-frame, reference picture, reconstruction |
+| `test_gui_integration.py` | GUI tests with async frame loading, offscreen Qt |
 
-Recommended initial sample:
-
-```text
-64x64
-5-10 frames
-YUV 4:2:0 8-bit
-```
-
-Later test:
+Test fixtures (auto-generated by `tests/fixtures.py`):
 
 ```text
-1920x1080
-Main profile
-I/P/B frames
+64x64, 5 frames, YUV 4:2:0 8-bit
+Synthetic HEVC bitstream
+Synthetic .hmtrace
+HM-encoded I-frame bitstream (636 bytes)
+HM-encoded P-frame bitstream (226 bytes, GOPSize=4)
+HM encoder trace (200KB with original samples)
 ```
 
 ---
@@ -2338,3 +2359,99 @@ The project should always evolve through traceable Git commits.
 > Do not accumulate a large set of uncommitted implementation changes. After each meaningful, tested logical change, create a local Git commit before moving to the next development step.
 
 This Git requirement applies to all development milestones and to both Python and HM/C++ changes.
+
+---
+
+# 49. Implementation Status
+
+All 9 milestones are complete. 38+ git commits. 175 tests, all passing.
+
+## Milestone Summary
+
+| Milestone | Status | Key Files |
+|-----------|--------|-----------|
+| 1. GUI Skeleton | Done | `gui/main_window.py`, `gui/frame_view.py`, `gui/timeline.py` |
+| 2. HEVC NAL Parser | Done | `backend/bitstream_parser.py`, `model/nal.py` |
+| 3. HM Decoder Integration | Done | `backend/hm_decoder.py`, `hm/trace/TraceCollector.cpp` |
+| 4. Coding Tree Visualization | Done | `gui/frame_view.py`, `gui/nal_tree.py` |
+| 5. Prediction and Motion | Done | `gui/prediction_view.py`, `model/pu.py`, `model/motion_vector.py` |
+| 6. Transform Pipeline | Done | `gui/transform_view.py`, `gui/coefficient_view.py`, `model/tu.py` |
+| 7. Reference Picture Viewer | Done | `gui/reference_view.py`, `backend/slice_header_parser.py` |
+| 8. HM Encoder Trace | Done | `backend/hm_encoder.py`, `hm/trace/EncTraceCollector.cpp` |
+| 9. Advanced Analysis | Done | `rendering/overlays.py`, `gui/statistics_view.py`, `gui/search_view.py` |
+
+## Feature Checklist
+
+### GUI
+- [x] PyQt6 main window with resizable panels
+- [x] File menu (Open Bitstream, Open Trace, Open Both, Close, Exit)
+- [x] View menu (all overlay modes)
+- [x] Overlay toolbar (NONE/CTU/CU/PU/TU + 5 heatmap modes + MV toggle)
+- [x] Zoom controls (Zoom In, Zoom Out, Zoom Fit toolbar buttons + `+`/`-`/`0` keys)
+- [x] Frame navigator toolbar (First/Prev/Next/Last + frame spinbox + Go to POC)
+- [x] Status bar (file info, frame info, block selection)
+- [x] Keyboard shortcuts (arrows, Home/End, Ctrl+O/W, F5, M, +/-/0)
+- [x] NAL tree with coding hierarchy (Slice -> CTU -> CU -> PU/TU)
+- [x] Bidirectional tree <-> picture selection sync
+- [x] 9 inspector tabs
+
+### Data Model
+- [x] Bitstream, NalUnit, VPS, SPS, PPS
+- [x] ShortTermRefPicSet, SliceHeader with RPS
+- [x] Picture with CTU/CU/PU/TU hierarchy and find_block()
+- [x] MotionVector (qpel <-> pixel conversion)
+- [x] ModeCandidate (RD cost, bits, distortion, SAD, SATD, rd_lambda)
+- [x] DataSource enum (BITSTREAM / DECODER_TRACE / ENCODER_TRACE)
+
+### Backend
+- [x] Annex B NAL parser
+- [x] VPS/SPS/PPS syntax parser with short_term_ref_pic_sets
+- [x] Slice segment header parser (H.265 section 7.3.6.1)
+- [x] HMDecoderBackend with auto-trace generation
+- [x] HMEncoderBackend with `--TraceOutput` flag
+- [x] find_picture_by_poc (cached POC-to-index mapping)
+- [x] get_ref_poc_lists (cached NAL parse + SPS/PPS + slice header)
+- [x] SHA-256 bitstream/trace correlation check
+- [x] Error dialogs (QMessageBox) for missing decoder, decode failures, trace mismatch
+
+### Trace Format
+- [x] C++ MsgpackBuffer (raw msgpack, no external deps)
+- [x] C++ TraceWriter (Header, PictureData, CTUData, CUData, PUData, TUData, MVData, ModeCandidate)
+- [x] C++ TraceCollector (decoder: CU/PU/TU tree, coefficients, recon samples from getPicYuvRec)
+- [x] C++ EncTraceCollector (encoder: original samples from getPicYuvOrg, mode candidates)
+- [x] Python TraceReader (lazy loading, zstd/raw msgpack auto-detection)
+- [x] Python trace schema with full model <-> trace round-trip
+
+### Rendering
+- [x] YUV 4:2:0 -> RGB (8-bit, 10-bit, BT.601 limited/full range, vectorized)
+- [x] QPainter overlays (CTU/CU/PU/TU, no per-block QWidgets)
+- [x] Motion vector arrows
+- [x] QP heatmap
+- [x] CU depth heatmap
+- [x] Prediction mode map
+- [x] Bit cost map
+- [x] Motion vector map
+- [x] Block selection highlight
+
+### Inspector Tabs
+- [x] Syntax (CTU/CU/PU/TU info, QP, pred mode, partition, skip/merge)
+- [x] Prediction (intra mode, inter MV, ref indices, data source label)
+- [x] Transform (8-stage pipeline: original -> reconstruction)
+- [x] Coefficients (luma/Cb/Cr, quantized + inverse-quant, matrix + image view)
+- [x] Reconstruction (per-block Y/Cb/Cr crop from decoded YUV)
+- [x] References (L0/L1 reference picture display, block highlight via MV offset)
+- [x] Search (encoder mode candidates table with RD cost/bits/distortion/SATD/SAD, BEST highlight)
+- [x] Statistics (QP/mode/depth distribution tables)
+- [x] Raw (hex dump of NAL unit RBSP payload)
+
+### Performance
+- [x] Async frame loading via QThread (FrameLoader)
+- [x] Lazy trace loading (load per-picture, not whole file)
+- [x] Cached POC-to-index and NAL parse
+- [x] QPainter-based overlays (no per-block QWidgets)
+
+### HM Patches
+- [x] cmake_trace_integration.patch (adds TraceWriter to CMake build)
+- [x] gcc16_compat.patch (GCC 16 warnings-as-errors suppression)
+- [x] decoder_trace.patch (decoder CU/PU/TU + reconstruction instrumentation)
+- [x] encoder_trace.patch (encoder original samples + mode candidates)

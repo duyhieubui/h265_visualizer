@@ -1,0 +1,413 @@
+# HEVC Visualizer — User Guide
+
+## 1. Getting Started
+
+### Prerequisites
+
+- Python 3.11+ (tested with 3.12)
+- HM-18.0 built and patched (for decoding/encoding with trace output)
+- Windows (tested on MinGW GCC 16.1.0 + CMake 4.4.2)
+
+### First-Time Setup
+
+1. **Create a Python virtual environment:**
+
+   ```
+   python -m venv .venv
+   .\.venv\Scripts\activate
+   pip install -e ".[dev]"
+   ```
+
+2. **Clone and build HM-18.0:**
+
+   ```
+   python hm\setup_hm.py clone
+   ```
+
+   Apply patches (from within `third_party\HM`):
+
+   ```
+   git apply ..\..\hm\patches\cmake_trace_integration.patch
+   git apply ..\..\hm\patches\gcc16_compat.patch
+   git apply ..\..\hm\patches\decoder_trace.patch
+   git apply ..\..\hm\patches\encoder_trace.patch
+   ```
+
+   Build:
+
+   ```
+   python hm\setup_hm.py build
+   ```
+
+   Or manually:
+
+   ```
+   cmake -S third_party\HM -B build\hm -G "MinGW Makefiles" ^
+     -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ ^
+     -DCMAKE_MAKE_PROGRAM=<path-to-mingw32-make.exe>
+   cmake --build build\hm --config Release
+   ```
+
+   HM executables will be at:
+   `third_party\HM\bin\mgwmake\gcc-mingw-16.1\x86_64\release\`
+
+### Launching the Application
+
+```
+.\.venv\Scripts\python.exe app.py
+```
+
+---
+
+## 2. Opening Files
+
+### Open an HEVC Bitstream
+
+**File > Open HEVC Bitstream...** (or `Ctrl+O`)
+
+Select a `.h265`, `.265`, or `.hevc` file. The application will:
+
+1. Parse the NAL units and populate the left-side bitstream tree.
+2. Run the HM decoder to produce decoded YUV frames and a decoder trace.
+3. Display the first decoded frame in the central view.
+
+If the HM decoder is not found, a dialog will inform you. The NAL tree
+is still populated — you can browse syntax structure without a decoder.
+
+### Open an HM Trace
+
+**File > Open HM Trace...**
+
+Select a `.hmtrace` file. If a bitstream is already open, the trace is
+loaded and correlated with it. If the SHA-256 hash of the bitstream does
+not match the hash stored in the trace, a warning dialog appears.
+
+### Open Bitstream + Trace
+
+**File > Open Bitstream + Trace...**
+
+Opens both files in sequence. This is the recommended way to open files
+when you have both an `.hevc` and a corresponding `.hmtrace`.
+
+### Bitstream-Only Mode
+
+If you open only a `.hevc` file without a trace, the application still
+works. All decoder-derived information is available. Encoder-only fields
+(such as original samples, mode candidates, RD costs) will show
+"Not available" or "Requires HM encoder trace".
+
+### Load Dummy Picture
+
+**File > Load Dummy Picture** (or `F5`)
+
+Generates a synthetic 128x128 B-slice picture for testing the UI without
+any HEVC file. Useful for verifying that overlays, selection, and
+inspector panels work.
+
+### Close
+
+**File > Close** (or `Ctrl+W`)
+
+Closes the current bitstream and trace, clears all panels.
+
+---
+
+## 3. NAL Tree (Left Panel)
+
+The left panel shows the HEVC syntax hierarchy:
+
+```
+Bitstream
+ ├─ VPS
+ ├─ SPS
+ ├─ PPS
+ ├─ IDR_W_RADL     POC=0
+ │   └─ Slice 0
+ │       ├─ CTU (0,0)
+ │       │   ├─ CU
+ │       │   │   ├─ PU
+ │       │   │   └─ TU
+ │       │   └─ CU
+ │       └─ CTU (64,0)
+ ├─ TRAIL_R        POC=4
+ └─ ...
+```
+
+### Selecting Items
+
+- **Click a NAL unit** (VPS, SPS, PPS, IDR, TRAIL_R, etc.) to view its
+  raw hex dump in the **Raw** inspector tab.
+- **Click a CTU, CU, PU, or TU** to highlight it in the central frame
+  view and update all inspector tabs.
+- Selecting a coding block in the tree also scrolls and highlights it
+  in the picture.
+- Clicking a block in the picture also selects the corresponding tree
+  item (bidirectional sync).
+
+### VCL NAL Units and Frame Navigation
+
+Clicking a VCL NAL unit (IDR, TRAIL_R, etc.) in the tree will navigate
+to the corresponding decoded frame.
+
+---
+
+## 4. Central Frame Viewer
+
+The central area displays the decoded HEVC picture.
+
+### Zoom Controls
+
+| Action | How |
+|--------|-----|
+| Zoom in | **Zoom +** button, `+` or `=` key, or mouse wheel up |
+| Zoom out | **Zoom -** button, `-` key, or mouse wheel down |
+| Fit frame to viewport | **Zoom Fit** button or `0` key |
+| Zoom to a specific block | Double-click the block |
+
+Mouse wheel zoom anchors at the cursor position for natural focus.
+
+### Pan
+
+Click and drag to pan the view when zoomed in.
+
+### Block Selection
+
+| Action | Selects |
+|--------|---------|
+| Click | Smallest block at cursor (AUTO) |
+| Shift + Click | CU at cursor |
+| Ctrl + Click | CTU at cursor |
+| Double-click | Zoom to the selected block |
+
+The selected block is outlined in red. All inspector tabs update to
+show the selected block's coding information.
+
+---
+
+## 5. Overlay Toolbar
+
+The top toolbar contains overlay mode buttons:
+
+### Structure Overlays (exclusive)
+
+| Button | Shows |
+|--------|-------|
+| NONE | No overlay lines |
+| CTU | CTU boundaries (green) |
+| CU | CU boundaries (blue) |
+| PU | PU boundaries (orange) |
+| TU | TU boundaries (magenta) |
+
+### Heatmap Overlays (toggle)
+
+| Button | Shows |
+|--------|-------|
+| QP_HEATMAP | QP values as color heatmap |
+| DEPTH_HEATMAP | CU depth as color heatmap |
+| PRED_MODE_MAP | Intra/inter prediction mode map |
+| BIT_COST_MAP | Bit cost per block |
+| MV_MAP | Motion vector magnitude map |
+
+### Motion Vectors
+
+| Button | Effect |
+|--------|--------|
+| MV | Toggle motion vector arrows over the picture (yellow) |
+
+---
+
+## 6. Frame Navigation
+
+The second toolbar row provides frame navigation:
+
+| Control | Action |
+|---------|--------|
+| << First | Jump to first frame (`Home`) |
+| < Prev | Previous frame (`Left`) |
+| Frame: N/M | Spinbox to jump to any frame by index |
+| Next > | Next frame (`Right`) |
+| >> Last | Jump to last frame (`End`) |
+| Go to POC: [___] | Jump to a frame by POC value |
+
+The status bar shows the current frame index, POC, and slice type.
+
+---
+
+## 7. Inspector Tabs (Right Panel)
+
+The right panel has 9 tabs:
+
+### Syntax
+
+Displays coding parameters for the selected block:
+
+- **CTU**: address, position, size
+- **CU**: position, size, depth, QP, prediction mode, partition, skip/merge
+- **PU**: inter direction, reference indices, MV (qpel + pixel), intra mode
+- **TU**: position, size, CBF flags
+- Data source label (BITSTREAM / DECODER_TRACE / ENCODER_TRACE)
+
+### Prediction
+
+For inter PUs:
+- Reference L0/L1 index and POC
+- MV in quarter-sample and pixel units
+
+For intra CUs:
+- Intra luma mode, mode name, chroma mode
+
+### Transform
+
+Displays the 8-stage transform pipeline for the selected TU:
+
+1. Original samples (encoder trace)
+2. Prediction
+3. Residual (original - prediction)
+4. Transform coefficients (encoder trace)
+5. Quantized coefficients
+6. Inverse-quantized coefficients
+7. Inverse-transform residual
+8. Reconstruction
+
+Each stage can be viewed as an image or as a numerical matrix.
+
+### Coefficients
+
+- Luma / Cb / Cr coefficient matrices
+- Quantized and inverse-quantized coefficients
+- Matrix value view and magnitude image view
+
+### Reconstruction
+
+Crops the decoded YUV at the selected block position. Y, Cb, or Cr can
+be selected individually.
+
+### References
+
+For inter PUs:
+- Loads the reference picture(s) by POC
+- Highlights the source block in the reference picture (using MV offset)
+- Uses actual RPS POC lists from the slice header for accurate
+  reference picture identification
+- Supports both L0 and L1 reference lists
+
+### Search
+
+Available only when an HM encoder trace is loaded. Displays a table of
+all recorded mode-decision candidates for the selected CU:
+
+| Candidate | Partition | Bits | Distortion | SATD | SAD | RD Cost | Status |
+|-----------|-----------|------|------------|------|-----|---------|--------|
+
+The best/selected candidate is highlighted in green with "BEST".
+
+When no encoder trace is available, shows:
+"No encoder trace data — requires HM encoder trace"
+
+### Statistics
+
+Distribution tables for the current picture:
+- QP distribution (count per QP value)
+- Prediction mode distribution (intra/inter/skip/merge counts)
+- CU depth distribution (count per depth level)
+
+### Raw
+
+Hex dump of the selected NAL unit's RBSP payload:
+
+```
+00000000  40 01 0C 01 FF FF 01 60  00 00 03 00 00 03 00 00  |@......`........|
+00000010  03 00 00 03 00 00 03 00  00 03 00 00 03 00 00 03  |................|
+```
+
+Shows offset, hex bytes, and ASCII representation.
+
+---
+
+## 8. Generating HM Encoder Traces
+
+To produce both a `.hevc` bitstream and a `.hmtrace` encoder trace:
+
+```
+TAppEncoder.exe --InputFile input.yuv --BitstreamFile output.hevc ^
+  --TraceOutput output.hmtrace [encoder options]
+```
+
+You can then open both files in the visualizer via
+**File > Open Bitstream + Trace...**
+
+The encoder trace contains:
+- Original source samples per CU
+- Mode-decision candidates with RD cost, bits, distortion, SAD, SATD
+- Full CU tree recursively
+
+---
+
+## 9. Keyboard Shortcuts
+
+| Key | Action |
+|-----|--------|
+| `Ctrl+O` | Open HEVC bitstream |
+| `Ctrl+W` | Close files |
+| `F5` | Load dummy picture |
+| `M` | Toggle motion vectors |
+| `+` or `=` | Zoom in |
+| `-` | Zoom out |
+| `0` | Zoom fit |
+| `Left` | Previous frame |
+| `Right` | Next frame |
+| `Home` | First frame |
+| `End` | Last frame |
+
+---
+
+## 10. Error Handling
+
+The application handles errors gracefully with dialog messages:
+
+| Error | Behavior |
+|-------|---------|
+| HM decoder not found | Dialog informs user; NAL tree still works |
+| Decode failure | Dialog shows error; NAL tree still works |
+| Trace/bitstream hash mismatch | Warning dialog; trace still loads |
+| Invalid HEVC file | Error in status bar |
+
+The GUI never crashes because of HM subprocess failures.
+
+---
+
+## 11. Project Structure
+
+All project files, build artifacts, and generated data stay inside the
+project root directory:
+
+```
+hevc_visualizer/
+├── .venv/              # Python virtual environment
+├── build/hm/           # CMake build output
+├── third_party/HM/    # HM source tree
+├── tmp/                # Temporary working files
+├── output/             # Decoded YUV, encoded bitstreams
+├── traces/             # Generated .hmtrace files
+├── logs/               # Application logs
+├── test_output/        # Test artifacts and fixtures
+├── gui/                # PyQt6 GUI code
+├── model/              # HEVC data model (Qt-independent)
+├── backend/            # HM decoder/encoder, trace reader, parsers
+├── rendering/          # YUV rendering, overlays, heatmaps
+├── hm/                 # HM patches and C++ trace writer
+├── tests/              # pytest test suite (175 tests)
+├── docs/               # Spec and this user guide
+└── samples/            # Place sample files here
+```
+
+---
+
+## 12. Running Tests
+
+```
+.\.venv\Scripts\python.exe -m pytest tests/ -v
+```
+
+Tests use `QT_QPA_PLATFORM=offscreen` for headless GUI testing. Test
+fixtures (YUV, HEVC, traces) are auto-generated by `tests/fixtures.py`.
