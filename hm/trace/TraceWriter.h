@@ -1,11 +1,17 @@
 // TraceWriter.h - HM trace writing interface
 //
-// Emits normalized trace data (msgpack + zstd) that the Python
-// HEVC Visualizer consumes. The GUI never touches HM internals;
+// Emits normalized trace data (msgpack, optionally zstd-compressed) that the
+// Python HEVC Visualizer consumes. The GUI never touches HM internals;
 // it only reads the trace produced by this writer.
 //
-// This is a stub to be compiled against HM-18.0. The actual
-// instrumentation points will be added via hm/patches/*.patch.
+// Binary format (compatible with Python trace_reader.py):
+//   "HMTRACE" magic (7 bytes)
+//   [4-byte big-endian length][msgpack header dict]
+//   per picture: [4-byte big-endian length][msgpack picture dict]
+//   [msgpack index dict][4-byte big-endian index length]
+//
+// Compression: data blocks may be raw msgpack or zstd-compressed.
+// The Python reader auto-detects via the zstd magic bytes (0x28 0xB5 0x2F 0xFD).
 
 #ifndef TRACE_WRITER_H
 #define TRACE_WRITER_H
@@ -28,6 +34,62 @@ struct Header {
     std::string creation_date;
 };
 
+struct MVData {
+    int x_qpel;
+    int y_qpel;
+};
+
+struct PUData {
+    int x, y, width, height;
+    std::string pred_mode;     // "INTRA", "INTER", "SKIP"
+    int inter_dir;             // 0=N/A, 1=L0, 2=L1, 3=Bi
+    int ref_idx_l0;
+    int ref_idx_l1;
+    bool has_mv_l0;
+    MVData mv_l0;
+    bool has_mv_l1;
+    MVData mv_l1;
+    int intra_luma_mode;
+    int intra_chroma_mode;
+};
+
+struct TUData {
+    int x, y, width, height;
+    int cbf_y, cbf_cb, cbf_cr;
+    // Coefficients stored as flat arrays (row-major)
+    std::vector<int16_t> coeff_y;
+    std::vector<int16_t> coeff_cb;
+    std::vector<int16_t> coeff_cr;
+};
+
+struct CUData {
+    int x, y, width, height;
+    int depth;
+    int qp;
+    bool skip_flag;
+    bool merge_flag;
+    std::string pred_mode;
+    std::vector<PUData> pus;
+    std::vector<TUData> tus;
+    std::vector<CUData> children;
+};
+
+struct CTUData {
+    int address;
+    int x, y, width, height;
+    std::vector<CUData> cus;
+};
+
+struct PictureData {
+    int poc;
+    int temporal_id;
+    std::string slice_type;
+    std::string nal_type;
+    int slice_index;
+    int width, height, bit_depth;
+    std::vector<CTUData> ctus;
+};
+
 class TraceWriter {
 public:
     TraceWriter();
@@ -37,67 +99,17 @@ public:
     void close();
 
     void writeHeader(const Header& header);
-
-    // Sequence level
-    void beginSequence();
-    void endSequence();
-
-    // Picture level
-    void beginPicture(int poc, int temporal_id, const std::string& slice_type,
-                      const std::string& nal_type, int slice_index);
-    void endPicture();
-
-    // Slice level
-    void beginSlice(int slice_type);
-    void endSlice();
-
-    // CTU level
-    void beginCTU(int address, int x, int y, int width, int height);
-    void endCTU();
-
-    // CU level
-    void beginCU(int x, int y, int width, int height, int depth, int qp);
-    void endCU();
-
-    // PU level
-    void beginPU(int x, int y, int width, int height, const std::string& pred_mode);
-    void endPU();
-
-    // TU level
-    void beginTU(int x, int y, int width, int height);
-    void endTU();
-
-    // Data writers
-    void writeMotionVector(int x_qpel, int y_qpel, int list_idx);
-    void writeReferenceInfo(int ref_idx, int list_idx);
-    void writePrediction(const std::vector<int16_t>& samples, int list_idx);
-    void writeResidual(const std::vector<int16_t>& samples);
-    void writeTransformCoeff(const std::vector<int16_t>& coeff, int component);
-    void writeQuantizedCoeff(const std::vector<int16_t>& coeff, int component);
-    void writeInverseQuantizedCoeff(const std::vector<int16_t>& coeff, int component);
-    void writeInverseTransformResidual(const std::vector<int16_t>& residual);
-    void writeReconstruction(const std::vector<int16_t>& samples);
-    void writeReconstructedYUV(const std::vector<uint8_t>& y,
-                               const std::vector<uint8_t>& cb,
-                               const std::vector<uint8_t>& cr);
-
-    // Encoder-only
-    void writeModeCandidate(const std::string& candidate_type,
-                            const std::string& partition_mode,
-                            int intra_mode, int ref_idx,
-                            int mv_x, int mv_y, int mvp_idx,
-                            int bits, int distortion,
-                            int sad, int satd, double lambda,
-                            double rd_cost, int rank, bool selected);
-    void writeSelectedMode(const std::string& mode);
+    void writePicture(const PictureData& pic);
 
 private:
     std::ofstream m_file;
     bool m_open;
-    std::vector<size_t> m_pictureOffsets;
+    std::vector<uint32_t> m_pictureOffsets;
 
+    // Msgpack buffer
+    class Buffer;
     void writeRaw(const void* data, size_t size);
-    void writeCompressed(const std::vector<uint8_t>& data);
+    void writeBlock(const std::vector<uint8_t>& data);
 };
 
 } // namespace trace

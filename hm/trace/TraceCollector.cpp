@@ -1,0 +1,304 @@
+// TraceCollector.cpp - Collects decoded CU/PU/TU data from HM decoder
+//
+// Called from instrumented points in TDecSlice and TDecTop.
+// Converts TComDataCU internals into the normalized trace format.
+
+#include "TraceWriter.h"
+#include "TComDataCU.h"
+#include "TComSlice.h"
+#include "TComPic.h"
+#include "TComPicSym.h"
+#include "TypeDef.h"
+
+#include <string>
+#include <vector>
+
+namespace trace {
+
+static std::string predModeToString(PredMode mode) {
+    switch (mode) {
+        case MODE_INTRA: return "INTRA";
+        case MODE_INTER: return "INTER";
+        default: return "UNKNOWN";
+    }
+}
+
+static std::string sliceTypeToString(SliceType type) {
+    switch (type) {
+        case I_SLICE: return "I";
+        case P_SLICE: return "P";
+        case B_SLICE: return "B";
+        default: return "UNKNOWN";
+    }
+}
+
+static std::string nalTypeToString(NalUnitType type) {
+    switch (type) {
+        case NAL_UNIT_CODED_SLICE_TRAIL_N: return "TRAIL_N";
+        case NAL_UNIT_CODED_SLICE_TRAIL_R: return "TRAIL_R";
+        case NAL_UNIT_CODED_SLICE_TSA_N:   return "TSA_N";
+        case NAL_UNIT_CODED_SLICE_TSA_R:   return "TSA_R";
+        case NAL_UNIT_CODED_SLICE_STSA_N:  return "STSA_N";
+        case NAL_UNIT_CODED_SLICE_STSA_R:  return "STSA_R";
+        case NAL_UNIT_CODED_SLICE_RADL_N:  return "RADL_N";
+        case NAL_UNIT_CODED_SLICE_RADL_R:  return "RADL_R";
+        case NAL_UNIT_CODED_SLICE_RASL_N:  return "RASL_N";
+        case NAL_UNIT_CODED_SLICE_RASL_R:  return "RASL_R";
+        case NAL_UNIT_CODED_SLICE_BLA_W_LP:   return "BLA_W_LP";
+        case NAL_UNIT_CODED_SLICE_BLA_W_RADL: return "BLA_W_RADL";
+        case NAL_UNIT_CODED_SLICE_BLA_N_LP:   return "BLA_N_LP";
+        case NAL_UNIT_CODED_SLICE_IDR_W_RADL: return "IDR_W_RADL";
+        case NAL_UNIT_CODED_SLICE_IDR_N_LP:   return "IDR_N_LP";
+        case NAL_UNIT_CODED_SLICE_CRA:         return "CRA";
+        default: return "OTHER";
+    }
+}
+
+// Recursively collect CU data from a decoded TComDataCU
+static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
+    CUData cu;
+    cu.x = pCtu->getCUPelX() + g_auiRasterToPelX[g_auiZscanToRaster[uiAbsPartIdx]];
+    cu.y = pCtu->getCUPelY() + g_auiRasterToPelY[g_auiZscanToRaster[uiAbsPartIdx]];
+    cu.width = pCtu->getWidth(uiAbsPartIdx);
+    cu.height = pCtu->getHeight(uiAbsPartIdx);
+    cu.depth = uiDepth;
+    cu.qp = pCtu->getQP(uiAbsPartIdx);
+    cu.skip_flag = pCtu->getSkipFlag(uiAbsPartIdx);
+    cu.merge_flag = pCtu->getMergeFlag(uiAbsPartIdx);
+    cu.pred_mode = predModeToString(pCtu->getPredictionMode(uiAbsPartIdx));
+
+    // Check if this CU is split (has children)
+    UInt uiCurNumParts = pCtu->getTotalNumPart() >> (uiDepth << 1);
+    UInt uiQNumParts = uiCurNumParts >> 2;
+
+    // A CU is split if the split flag was set at this depth.
+    // After decoding, we can check by seeing if depth at child indices is greater.
+    if (uiDepth < pCtu->getSlice()->getSPS()->getLog2DiffMaxMinCodingBlockSize()) {
+        // Check if the CU was split by looking at the next depth
+        bool isSplit = false;
+        if (uiAbsPartIdx + uiQNumParts * 4 <= pCtu->getTotalNumPart()) {
+            for (UInt i = 0; i < 4; i++) {
+                UInt childIdx = uiAbsPartIdx + i * uiQNumParts;
+                if (childIdx < pCtu->getTotalNumPart() &&
+                    pCtu->getDepth(childIdx) > uiDepth) {
+                    isSplit = true;
+                    break;
+                }
+            }
+        }
+
+        if (isSplit) {
+            for (UInt i = 0; i < 4; i++) {
+                UInt childIdx = uiAbsPartIdx + i * uiQNumParts;
+                if (childIdx < pCtu->getTotalNumPart()) {
+                    cu.children.push_back(collectCU(pCtu, childIdx, uiDepth + 1));
+                }
+            }
+            return cu;
+        }
+    }
+
+    // Leaf CU — collect PU and TU info
+    PartSize partSize = pCtu->getPartitionSize(uiAbsPartIdx);
+
+    // Determine number of PUs based on partition size
+    if (cu.skip_flag) {
+        // Skip mode: one merge PU
+        PUData pu;
+        pu.x = cu.x;
+        pu.y = cu.y;
+        pu.width = cu.width;
+        pu.height = cu.height;
+        pu.pred_mode = "SKIP";
+        pu.inter_dir = pCtu->getInterDir(uiAbsPartIdx);
+        pu.ref_idx_l0 = -1;
+        pu.ref_idx_l1 = -1;
+        pu.has_mv_l0 = false;
+        pu.has_mv_l1 = false;
+        pu.intra_luma_mode = -1;
+        pu.intra_chroma_mode = -1;
+
+        // Get MV from merge
+        if (pu.inter_dir & 1) {
+            TComMv mvL0 = pCtu->getCUMvField(REF_PIC_LIST_0)->getMv(uiAbsPartIdx);
+            Int refIdxL0 = pCtu->getCUMvField(REF_PIC_LIST_0)->getRefIdx(uiAbsPartIdx);
+            pu.has_mv_l0 = true;
+            pu.mv_l0.x_qpel = mvL0.getHor();
+            pu.mv_l0.y_qpel = mvL0.getVer();
+            pu.ref_idx_l0 = refIdxL0;
+        }
+        if (pu.inter_dir & 2) {
+            TComMv mvL1 = pCtu->getCUMvField(REF_PIC_LIST_1)->getMv(uiAbsPartIdx);
+            Int refIdxL1 = pCtu->getCUMvField(REF_PIC_LIST_1)->getRefIdx(uiAbsPartIdx);
+            pu.has_mv_l1 = true;
+            pu.mv_l1.x_qpel = mvL1.getHor();
+            pu.mv_l1.y_qpel = mvL1.getVer();
+            pu.ref_idx_l1 = refIdxL1;
+        }
+        cu.pus.push_back(pu);
+    } else if (pCtu->isIntra(uiAbsPartIdx)) {
+        // Intra PU
+        PUData pu;
+        pu.x = cu.x;
+        pu.y = cu.y;
+        pu.width = cu.width;
+        pu.height = cu.height;
+        pu.pred_mode = "INTRA";
+        pu.inter_dir = 0;
+        pu.ref_idx_l0 = -1;
+        pu.ref_idx_l1 = -1;
+        pu.has_mv_l0 = false;
+        pu.has_mv_l1 = false;
+        pu.intra_luma_mode = pCtu->getIntraDir(CHANNEL_TYPE_LUMA, uiAbsPartIdx);
+        pu.intra_chroma_mode = pCtu->getIntraDir(CHANNEL_TYPE_CHROMA, uiAbsPartIdx);
+        cu.pus.push_back(pu);
+    } else {
+        // Inter PU(s) — handle different partition sizes
+        UInt uiNumPU = 1;
+        UInt uiPUWidth = cu.width;
+        UInt uiPUHeight = cu.height;
+
+        switch (partSize) {
+            case SIZE_2Nx2N:
+                uiNumPU = 1;
+                break;
+            case SIZE_2NxN:
+                uiNumPU = 2;
+                uiPUHeight = cu.height / 2;
+                break;
+            case SIZE_Nx2N:
+                uiNumPU = 2;
+                uiPUWidth = cu.width / 2;
+                break;
+            case SIZE_NxN:
+                uiNumPU = 4;
+                uiPUWidth = cu.width / 2;
+                uiPUHeight = cu.height / 2;
+                break;
+            case SIZE_2NxnU:
+                uiNumPU = 2;
+                uiPUHeight = cu.height / 4;
+                break;
+            case SIZE_2NxnD:
+                uiNumPU = 2;
+                uiPUHeight = cu.height * 3 / 4;
+                break;
+            case SIZE_nLx2N:
+                uiNumPU = 2;
+                uiPUWidth = cu.width / 4;
+                break;
+            case SIZE_nRx2N:
+                uiNumPU = 2;
+                uiPUWidth = cu.width * 3 / 4;
+                break;
+            default:
+                uiNumPU = 1;
+                break;
+        }
+
+        for (UInt puIdx = 0; puIdx < uiNumPU; puIdx++) {
+            PUData pu;
+            pu.x = cu.x;
+            pu.y = cu.y;
+            pu.width = uiPUWidth;
+            pu.height = uiPUHeight;
+
+            // Adjust position for non-2Nx2N partitions
+            if (partSize == SIZE_2NxN && puIdx == 1) pu.y += cu.height / 2;
+            if (partSize == SIZE_Nx2N && puIdx == 1) pu.x += cu.width / 2;
+            if (partSize == SIZE_NxN) {
+                pu.x = cu.x + (puIdx % 2) * (cu.width / 2);
+                pu.y = cu.y + (puIdx / 2) * (cu.height / 2);
+            }
+            if (partSize == SIZE_2NxnU) {
+                if (puIdx == 1) { pu.y += cu.height / 4; pu.height = cu.height * 3 / 4; }
+            }
+            if (partSize == SIZE_2NxnD) {
+                if (puIdx == 1) { pu.y += cu.height * 3 / 4; pu.height = cu.height / 4; }
+            }
+            if (partSize == SIZE_nLx2N) {
+                if (puIdx == 1) { pu.x += cu.width / 4; pu.width = cu.width * 3 / 4; }
+            }
+            if (partSize == SIZE_nRx2N) {
+                if (puIdx == 1) { pu.x += cu.width * 3 / 4; pu.width = cu.width / 4; }
+            }
+
+            pu.pred_mode = "INTER";
+            UInt puPartIdx = uiAbsPartIdx;
+            Int interDir = pCtu->getInterDir(puPartIdx);
+            pu.inter_dir = interDir;
+            pu.ref_idx_l0 = -1;
+            pu.ref_idx_l1 = -1;
+            pu.has_mv_l0 = false;
+            pu.has_mv_l1 = false;
+            pu.intra_luma_mode = -1;
+            pu.intra_chroma_mode = -1;
+
+            if (interDir & 1) {
+                TComMv mvL0 = pCtu->getCUMvField(REF_PIC_LIST_0)->getMv(puPartIdx);
+                Int refIdxL0 = pCtu->getCUMvField(REF_PIC_LIST_0)->getRefIdx(puPartIdx);
+                pu.has_mv_l0 = true;
+                pu.mv_l0.x_qpel = mvL0.getHor();
+                pu.mv_l0.y_qpel = mvL0.getVer();
+                pu.ref_idx_l0 = refIdxL0;
+            }
+            if (interDir & 2) {
+                TComMv mvL1 = pCtu->getCUMvField(REF_PIC_LIST_1)->getMv(puPartIdx);
+                Int refIdxL1 = pCtu->getCUMvField(REF_PIC_LIST_1)->getRefIdx(puPartIdx);
+                pu.has_mv_l1 = true;
+                pu.mv_l1.x_qpel = mvL1.getHor();
+                pu.mv_l1.y_qpel = mvL1.getVer();
+                pu.ref_idx_l1 = refIdxL1;
+            }
+            cu.pus.push_back(pu);
+        }
+    }
+
+    // Collect TU info (simplified — one TU per leaf CU)
+    TUData tu;
+    tu.x = cu.x;
+    tu.y = cu.y;
+    tu.width = cu.width;
+    tu.height = cu.height;
+    tu.cbf_y = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Y);
+    tu.cbf_cb = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cb);
+    tu.cbf_cr = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cr);
+    cu.tus.push_back(tu);
+
+    return cu;
+}
+
+// Collect a CTU's data after decode + decompress
+CTUData collectCTU(TComDataCU* pCtu) {
+    CTUData ctu;
+    ctu.address = pCtu->getCtuRsAddr();
+    ctu.x = pCtu->getCUPelX();
+    ctu.y = pCtu->getCUPelY();
+    ctu.width = pCtu->getSlice()->getSPS()->getMaxCUWidth();
+    ctu.height = pCtu->getSlice()->getSPS()->getMaxCUHeight();
+
+    // Start recursive collection from the root
+    CUData rootCU = collectCU(pCtu, 0, 0);
+    ctu.cus.push_back(rootCU);
+
+    return ctu;
+}
+
+// Collect a picture's data
+PictureData collectPicture(TComPic* pcPic) {
+    PictureData pic;
+    TComSlice* pcSlice = pcPic->getSlice(pcPic->getCurrSliceIdx());
+
+    pic.poc = pcPic->getPOC();
+    pic.temporal_id = pcSlice->getTLayer();
+    pic.slice_type = sliceTypeToString(pcSlice->getSliceType());
+    pic.nal_type = nalTypeToString(pcSlice->getNalUnitType());
+    pic.slice_index = pcPic->getCurrSliceIdx();
+    pic.width = pcSlice->getSPS()->getPicWidthInLumaSamples();
+    pic.height = pcSlice->getSPS()->getPicHeightInLumaSamples();
+    pic.bit_depth = pcSlice->getSPS()->getBitDepth(CHANNEL_TYPE_LUMA);
+
+    return pic;
+}
+
+} // namespace trace

@@ -52,8 +52,13 @@ def _zstd_compress(data: bytes) -> bytes:
     return zstandard.ZstdCompressor().compress(data)
 
 
+_ZSTD_MAGIC = b"\x28\xB5\x2F\xFD"
+
+
 def _zstd_decompress(data: bytes) -> bytes:
-    return zstandard.ZstdDecompressor().decompress(data)
+    if data[:4] == _ZSTD_MAGIC:
+        return zstandard.ZstdDecompressor().decompress(data)
+    return data
 
 
 class TraceWriter:

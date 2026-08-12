@@ -1,34 +1,22 @@
 // TraceWriter.cpp - HM trace writer implementation
 //
-// Emits normalized trace data (msgpack + zstd) that the Python
-// HEVC Visualizer consumes. Linked into TLibCommon via CMake patch.
-//
-// Requires: msgpack-c (https://github.com/msgpack/msgpack-c) and
-// libzstd (https://github.com/facebook/zstd) linked at build time.
-//
-// Build integration (add to HM CMake):
-//   find_package(msgpack REQUIRED)
-//   find_package(ZSTD REQUIRED)
-//   target_link_libraries(TLibCommon msgpackc ZSTD::ZSTD)
+// Emits normalized trace data as raw msgpack (no zstd dependency).
+// The Python trace_reader.py auto-detects raw vs zstd-compressed data.
 
 #include "TraceWriter.h"
 
 #include <algorithm>
 #include <cstring>
-#include <sstream>
+#include <ctime>
 #include <vector>
-
-// Forward declarations for msgpack + zstd
-// In a real build, these would come from the msgpack-c and libzstd headers.
-// For now, we use a simplified binary format that the Python reader can parse.
 
 namespace trace {
 
 static const char MAGIC[] = "HMTRACE";
 static const int TRACE_VERSION = 1;
 
-// Simple msgpack-like encoder (minimal subset)
-class Buffer {
+// Minimal msgpack encoder (standalone class, not nested)
+class MsgpackBuffer {
 public:
     void write_bytes(const void* data, size_t len) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
@@ -36,27 +24,26 @@ public:
     }
     void write_u8(uint8_t v) { m_data.push_back(v); }
     void write_u16(uint16_t v) {
-        m_data.push_back(0xCD); // msgpack uint16
+        m_data.push_back(0xCD);
         m_data.push_back((v >> 8) & 0xFF);
         m_data.push_back(v & 0xFF);
     }
     void write_u32(uint32_t v) {
-        m_data.push_back(0xCE); // msgpack uint32
+        m_data.push_back(0xCE);
         for (int i = 3; i >= 0; i--)
             m_data.push_back((v >> (i * 8)) & 0xFF);
     }
     void write_i32(int32_t v) {
-        m_data.push_back(0xD2); // msgpack int32
+        m_data.push_back(0xD2);
         uint32_t u = static_cast<uint32_t>(v);
         for (int i = 3; i >= 0; i--)
             m_data.push_back((u >> (i * 8)) & 0xFF);
     }
-    void write_f64(double v) {
-        m_data.push_back(0xCB); // msgpack float64
-        uint64_t u;
-        std::memcpy(&u, &v, sizeof(u));
-        for (int i = 7; i >= 0; i--)
-            m_data.push_back((u >> (i * 8)) & 0xFF);
+    void write_i16(int16_t v) {
+        m_data.push_back(0xD1);
+        uint16_t u = static_cast<uint16_t>(v);
+        m_data.push_back((u >> 8) & 0xFF);
+        m_data.push_back(u & 0xFF);
     }
     void write_str(const std::string& s) {
         if (s.size() < 32) {
@@ -76,7 +63,6 @@ public:
     }
     void write_nil() { m_data.push_back(0xC0); }
 
-    // Map header
     void write_map_header(size_t n) {
         if (n < 16) {
             m_data.push_back(0x80 | static_cast<uint8_t>(n));
@@ -86,6 +72,37 @@ public:
             m_data.push_back(n & 0xFF);
         }
     }
+    void write_array_header(size_t n) {
+        if (n < 16) {
+            m_data.push_back(0x90 | static_cast<uint8_t>(n));
+        } else {
+            m_data.push_back(0xDC);
+            m_data.push_back((n >> 8) & 0xFF);
+            m_data.push_back(n & 0xFF);
+        }
+    }
+
+    void write_bin(const std::vector<int16_t>& arr) {
+        if (arr.empty()) {
+            write_nil();
+            return;
+        }
+        size_t nbytes = arr.size() * sizeof(int16_t);
+        if (nbytes <= 0xFF) {
+            m_data.push_back(0xC4);
+            m_data.push_back(static_cast<uint8_t>(nbytes));
+        } else if (nbytes <= 0xFFFF) {
+            m_data.push_back(0xC5);
+            m_data.push_back((nbytes >> 8) & 0xFF);
+            m_data.push_back(nbytes & 0xFF);
+        } else {
+            m_data.push_back(0xC6);
+            for (int i = 3; i >= 0; i--)
+                m_data.push_back((nbytes >> (i * 8)) & 0xFF);
+        }
+        const uint8_t* p = reinterpret_cast<const uint8_t*>(arr.data());
+        m_data.insert(m_data.end(), p, p + nbytes);
+    }
 
     const std::vector<uint8_t>& data() const { return m_data; }
     void clear() { m_data.clear(); }
@@ -94,28 +111,104 @@ private:
     std::vector<uint8_t> m_data;
 };
 
-// Minimal zstd stub — in production, link against libzstd
-// For now, store uncompressed with a marker byte
-static std::vector<uint8_t> compress(const std::vector<uint8_t>& input) {
-    // TODO: Replace with actual zstd compression
-    // std::vector<uint8_t> out(ZSTD_compressBound(input.size()));
-    // size_t sz = ZSTD_compress(out.data(), out.size(), input.data(), input.size(), 3);
-    // out.resize(sz);
-    // return out;
-    std::vector<uint8_t> out;
-    out.push_back(0x00); // compression marker: 0 = uncompressed
-    out.insert(out.end(), input.begin(), input.end());
-    return out;
+// Encode array as {dtype, shape, bytes} dict (matching Python _encode_array)
+// (Currently unused — kept for future coefficient export)
+// static void encode_array(MsgpackBuffer& buf, const std::vector<int16_t>& arr,
+//                          const std::vector<int>& shape) { ... }
+
+static void encode_mv(MsgpackBuffer& buf, const MVData& mv) {
+    buf.write_map_header(2);
+    buf.write_str("x_qpel");
+    buf.write_i32(mv.x_qpel);
+    buf.write_str("y_qpel");
+    buf.write_i32(mv.y_qpel);
 }
 
-static std::vector<uint8_t> decompress(const std::vector<uint8_t>& input) {
-    if (input.empty()) return {};
-    // if (input[0] == 0x00) { uncompressed
-    if (input[0] == 0x00) {
-        return std::vector<uint8_t>(input.begin() + 1, input.end());
-    }
-    // TODO: actual zstd decompression
-    return std::vector<uint8_t>(input.begin() + 1, input.end());
+static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
+    buf.write_map_header(12);
+    buf.write_str("x");                   buf.write_i32(pu.x);
+    buf.write_str("y");                   buf.write_i32(pu.y);
+    buf.write_str("width");               buf.write_i32(pu.width);
+    buf.write_str("height");              buf.write_i32(pu.height);
+    buf.write_str("pred_mode");           buf.write_str(pu.pred_mode);
+    buf.write_str("inter_dir");           buf.write_i32(pu.inter_dir);
+    buf.write_str("ref_idx_l0");          buf.write_i32(pu.ref_idx_l0);
+    buf.write_str("ref_idx_l1");          buf.write_i32(pu.ref_idx_l1);
+    buf.write_str("mv_l0");
+    if (pu.has_mv_l0) { encode_mv(buf, pu.mv_l0); }
+    else { buf.write_nil(); }
+    buf.write_str("mv_l1");
+    if (pu.has_mv_l1) { encode_mv(buf, pu.mv_l1); }
+    else { buf.write_nil(); }
+    buf.write_str("intra_luma_mode");     buf.write_i32(pu.intra_luma_mode);
+    buf.write_str("intra_chroma_mode");   buf.write_i32(pu.intra_chroma_mode);
+}
+
+static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
+    buf.write_map_header(7);
+    buf.write_str("x");           buf.write_i32(tu.x);
+    buf.write_str("y");           buf.write_i32(tu.y);
+    buf.write_str("width");       buf.write_i32(tu.width);
+    buf.write_str("height");      buf.write_i32(tu.height);
+    buf.write_str("cbf_y");       buf.write_i32(tu.cbf_y);
+    buf.write_str("cbf_cb");      buf.write_i32(tu.cbf_cb);
+    buf.write_str("cbf_cr");      buf.write_i32(tu.cbf_cr);
+    // Note: coefficients would be written here but are omitted for now
+    // to keep the trace compact. They can be added later.
+}
+
+static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
+    buf.write_map_header(12);
+    buf.write_str("x");           buf.write_i32(cu.x);
+    buf.write_str("y");           buf.write_i32(cu.y);
+    buf.write_str("width");       buf.write_i32(cu.width);
+    buf.write_str("height");      buf.write_i32(cu.height);
+    buf.write_str("depth");       buf.write_i32(cu.depth);
+    buf.write_str("qp");          buf.write_i32(cu.qp);
+    buf.write_str("skip_flag");   buf.write_bool(cu.skip_flag);
+    buf.write_str("merge_flag");  buf.write_bool(cu.merge_flag);
+    buf.write_str("pred_mode");   buf.write_str(cu.pred_mode);
+    buf.write_str("pus");
+    buf.write_array_header(cu.pus.size());
+    for (const auto& pu : cu.pus)
+        encode_pu(buf, pu);
+    buf.write_str("tus");
+    buf.write_array_header(cu.tus.size());
+    for (const auto& tu : cu.tus)
+        encode_tu(buf, tu);
+    buf.write_str("children");
+    buf.write_array_header(cu.children.size());
+    for (const auto& child : cu.children)
+        encode_cu(buf, child);
+}
+
+static void encode_ctu(MsgpackBuffer& buf, const CTUData& ctu) {
+    buf.write_map_header(6);
+    buf.write_str("address");  buf.write_i32(ctu.address);
+    buf.write_str("x");        buf.write_i32(ctu.x);
+    buf.write_str("y");        buf.write_i32(ctu.y);
+    buf.write_str("width");    buf.write_i32(ctu.width);
+    buf.write_str("height");   buf.write_i32(ctu.height);
+    buf.write_str("cus");
+    buf.write_array_header(ctu.cus.size());
+    for (const auto& cu : ctu.cus)
+        encode_cu(buf, cu);
+}
+
+static void encode_picture(MsgpackBuffer& buf, const PictureData& pic) {
+    buf.write_map_header(9);
+    buf.write_str("poc");           buf.write_i32(pic.poc);
+    buf.write_str("temporal_id");   buf.write_i32(pic.temporal_id);
+    buf.write_str("slice_type");    buf.write_str(pic.slice_type);
+    buf.write_str("nal_type");      buf.write_str(pic.nal_type);
+    buf.write_str("slice_index");   buf.write_i32(pic.slice_index);
+    buf.write_str("width");         buf.write_i32(pic.width);
+    buf.write_str("height");        buf.write_i32(pic.height);
+    buf.write_str("bit_depth");     buf.write_i32(pic.bit_depth);
+    buf.write_str("ctus");
+    buf.write_array_header(pic.ctus.size());
+    for (const auto& ctu : pic.ctus)
+        encode_ctu(buf, ctu);
 }
 
 TraceWriter::TraceWriter() : m_open(false) {}
@@ -136,26 +229,18 @@ bool TraceWriter::open(const std::string& path) {
 void TraceWriter::close() {
     if (!m_open) return;
 
-    // Write the index trailer: [compressed_index_data][4-byte length]
-    Buffer idx_buf;
+    // Write the index trailer: [raw msgpack index][4-byte length]
+    MsgpackBuffer idx_buf;
     idx_buf.write_map_header(1);
     idx_buf.write_str("picture_offsets");
-    // Write array header
-    size_t n = m_pictureOffsets.size();
-    if (n < 16) {
-        idx_buf.write_u8(0x90 | static_cast<uint8_t>(n));
-    } else {
-        idx_buf.write_u8(0xDC);
-        idx_buf.write_u16(static_cast<uint16_t>(n));
-    }
-    for (size_t off : m_pictureOffsets) {
-        idx_buf.write_u32(static_cast<uint32_t>(off));
-    }
+    idx_buf.write_array_header(m_pictureOffsets.size());
+    for (uint32_t off : m_pictureOffsets)
+        idx_buf.write_u32(off);
 
-    auto compressed = compress(idx_buf.data());
-    m_file.write(reinterpret_cast<const char*>(compressed.data()), compressed.size());
+    const auto& idx_data = idx_buf.data();
+    m_file.write(reinterpret_cast<const char*>(idx_data.data()), idx_data.size());
 
-    uint32_t idx_len = static_cast<uint32_t>(compressed.size());
+    uint32_t idx_len = static_cast<uint32_t>(idx_data.size());
     for (int i = 3; i >= 0; i--)
         m_file.put((idx_len >> (i * 8)) & 0xFF);
 
@@ -165,7 +250,7 @@ void TraceWriter::close() {
 }
 
 void TraceWriter::writeHeader(const Header& header) {
-    Buffer buf;
+    MsgpackBuffer buf;
     buf.write_map_header(10);
     buf.write_str("magic");            buf.write_str(MAGIC);
     buf.write_str("version");          buf.write_u32(TRACE_VERSION);
@@ -178,93 +263,28 @@ void TraceWriter::writeHeader(const Header& header) {
     buf.write_str("chroma_format");    buf.write_u32(header.chroma_format);
     buf.write_str("creation_date");    buf.write_str(header.creation_date);
 
-    auto compressed = compress(buf.data());
-
-    // Write: [4-byte length][compressed data]
-    uint32_t len = static_cast<uint32_t>(compressed.size());
-    for (int i = 3; i >= 0; i--)
-        m_file.put((len >> (i * 8)) & 0xFF);
-    m_file.write(reinterpret_cast<const char*>(compressed.data()), compressed.size());
+    writeBlock(buf.data());
 }
 
-void TraceWriter::beginSequence() {}
-void TraceWriter::endSequence() {}
+void TraceWriter::writePicture(const PictureData& pic) {
+    m_pictureOffsets.push_back(static_cast<uint32_t>(m_file.tellp()));
 
-void TraceWriter::beginPicture(int poc, int temporal_id,
-                               const std::string& slice_type,
-                               const std::string& nal_type,
-                               int slice_index) {
-    m_pictureOffsets.push_back(static_cast<size_t>(m_file.tellp()));
-
-    Buffer buf;
-    buf.write_map_header(6);
-    buf.write_str("poc");           buf.write_i32(poc);
-    buf.write_str("temporal_id");   buf.write_i32(temporal_id);
-    buf.write_str("slice_type");    buf.write_str(slice_type);
-    buf.write_str("nal_type");      buf.write_str(nal_type);
-    buf.write_str("slice_index");   buf.write_i32(slice_index);
-    buf.write_str("ctus");
-    // Empty CTU array for now — will be filled by beginCTU/endCTU calls
-    buf.write_u8(0x90); // empty fixarray
-
-    auto compressed = compress(buf.data());
-
-    // Write: [4-byte length][compressed data]
-    uint32_t len = static_cast<uint32_t>(compressed.size());
-    for (int i = 3; i >= 0; i--)
-        m_file.put((len >> (i * 8)) & 0xFF);
-    m_file.write(reinterpret_cast<const char*>(compressed.data()), compressed.size());
+    MsgpackBuffer buf;
+    encode_picture(buf, pic);
+    writeBlock(buf.data());
 }
-
-void TraceWriter::endPicture() {}
-
-void TraceWriter::beginSlice(int slice_type) {}
-void TraceWriter::endSlice() {}
-
-void TraceWriter::beginCTU(int address, int x, int y, int width, int height) {}
-void TraceWriter::endCTU() {}
-
-void TraceWriter::beginCU(int x, int y, int width, int height, int depth, int qp) {}
-void TraceWriter::endCU() {}
-
-void TraceWriter::beginPU(int x, int y, int width, int height,
-                          const std::string& pred_mode) {}
-void TraceWriter::endPU() {}
-
-void TraceWriter::beginTU(int x, int y, int width, int height) {}
-void TraceWriter::endTU() {}
-
-void TraceWriter::writeMotionVector(int x_qpel, int y_qpel, int list_idx) {}
-void TraceWriter::writeReferenceInfo(int ref_idx, int list_idx) {}
-void TraceWriter::writePrediction(const std::vector<int16_t>& samples, int list_idx) {}
-void TraceWriter::writeResidual(const std::vector<int16_t>& samples) {}
-void TraceWriter::writeTransformCoeff(const std::vector<int16_t>& coeff, int component) {}
-void TraceWriter::writeQuantizedCoeff(const std::vector<int16_t>& coeff, int component) {}
-void TraceWriter::writeInverseQuantizedCoeff(const std::vector<int16_t>& coeff, int component) {}
-void TraceWriter::writeInverseTransformResidual(const std::vector<int16_t>& residual) {}
-void TraceWriter::writeReconstruction(const std::vector<int16_t>& samples) {}
-void TraceWriter::writeReconstructedYUV(const std::vector<uint8_t>& y,
-                                        const std::vector<uint8_t>& cb,
-                                        const std::vector<uint8_t>& cr) {}
-
-void TraceWriter::writeModeCandidate(const std::string& candidate_type,
-                                     const std::string& partition_mode,
-                                     int intra_mode, int ref_idx,
-                                     int mv_x, int mv_y, int mvp_idx,
-                                     int bits, int distortion,
-                                     int sad, int satd, double lambda,
-                                     double rd_cost, int rank, bool selected) {}
-
-void TraceWriter::writeSelectedMode(const std::string& mode) {}
 
 void TraceWriter::writeRaw(const void* data, size_t size) {
-    if (m_open) {
+    if (m_open)
         m_file.write(static_cast<const char*>(data), size);
-    }
 }
 
-void TraceWriter::writeCompressed(const std::vector<uint8_t>& data) {
-    writeRaw(data.data(), data.size());
+void TraceWriter::writeBlock(const std::vector<uint8_t>& data) {
+    // Write: [4-byte big-endian length][raw msgpack data]
+    uint32_t len = static_cast<uint32_t>(data.size());
+    for (int i = 3; i >= 0; i--)
+        m_file.put((len >> (i * 8)) & 0xFF);
+    m_file.write(reinterpret_cast<const char*>(data.data()), data.size());
 }
 
 } // namespace trace
