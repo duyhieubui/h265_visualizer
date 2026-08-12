@@ -243,11 +243,16 @@ class HMDecoderBackend(CodecBackend):
     def find_picture_by_poc(self, poc: int) -> Picture | None:
         """Load a picture by POC value.
 
-        Searches through decoded pictures to find one with matching POC.
-        Returns None if not found.
+        Uses a POC-to-index cache to avoid re-loading all frames.
         """
+        if not hasattr(self, '_poc_cache'):
+            self._poc_cache: dict[int, int] = {}
+        if poc in self._poc_cache:
+            return self.load_picture(self._poc_cache[poc])
+
         for i in range(self._picture_count):
             pic = self.load_picture(i)
+            self._poc_cache[pic.poc] = i
             if pic.poc == poc:
                 return pic
         return None
@@ -261,25 +266,32 @@ class HMDecoderBackend(CodecBackend):
         if self._bitstream_path is None or not self._bitstream_path.exists():
             return [], []
 
-        data = self._bitstream_path.read_bytes()
-        nals = extract_nal_units(data)
+        if not hasattr(self, '_cached_nals'):
+            data = self._bitstream_path.read_bytes()
+            self._cached_nals = extract_nal_units(data)
+        nals = self._cached_nals
 
-        sps = None
-        pps = None
-        vcl_nals = []
-        for nal in nals:
-            if nal.nal_type == 33 and sps is None:
-                try:
-                    sps = parse_sps(nal.payload)
-                except Exception:
-                    pass
-            elif nal.nal_type == 34 and pps is None:
-                try:
-                    pps = parse_pps(nal.payload)
-                except Exception:
-                    pass
-            elif is_vcl(nal.nal_type):
-                vcl_nals.append(nal)
+        if not hasattr(self, '_cached_sps'):
+            self._cached_sps = None
+            self._cached_pps = None
+            self._cached_vcls = []
+            for nal in nals:
+                if nal.nal_type == 33 and self._cached_sps is None:
+                    try:
+                        self._cached_sps = parse_sps(nal.payload)
+                    except Exception:
+                        pass
+                elif nal.nal_type == 34 and self._cached_pps is None:
+                    try:
+                        self._cached_pps = parse_pps(nal.payload)
+                    except Exception:
+                        pass
+                elif is_vcl(nal.nal_type):
+                    self._cached_vcls.append(nal)
+
+        sps = self._cached_sps
+        pps = self._cached_pps
+        vcl_nals = self._cached_vcls
 
         if sps is None or pps is None or index >= len(vcl_nals):
             return [], []

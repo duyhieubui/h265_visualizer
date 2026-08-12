@@ -406,15 +406,24 @@ class MainWindow(QMainWindow):
                 else:
                     self.search_panel.show_empty()
                 self.reconstruction_panel.show_block(bx, by, bw, bh)
+            elif isinstance(block, PU):
+                self.syntax_panel.show_pu(block)
+                self.prediction_panel.show_pu(block)
+                self.reference_panel.show_pu(block)
+                self.search_panel.show_empty()
+                self.reconstruction_panel.show_block(bx, by, bw, bh)
+            elif isinstance(block, TU):
+                self.syntax_panel.show_tu(block)
+                self.transform_panel.show_tu(block)
+                self.coefficient_panel.show_tu(block)
+                self.search_panel.show_empty()
+                self.reconstruction_panel.show_block(bx, by, bw, bh)
 
     def _on_frame_changed(self, index: int) -> None:
         if self._backend is None:
             self.status.showMessage(f"Frame {index}")
             return
-        if self._frame_loader.is_loading:
-            self.status.showMessage(f"Loading frame {index}...")
-        else:
-            self.status.showMessage(f"Loading frame {index}...")
+        self.status.showMessage(f"Loading frame {index}...")
         self._frame_loader.load(self._backend, index)
 
     def _on_picture_loaded(self, index: int, pic: Picture) -> None:
@@ -449,7 +458,7 @@ class MainWindow(QMainWindow):
         self.frame_view.set_show_motion_vectors(self._show_mv)
         self.reconstruction_panel.set_picture(picture)
         self.statistics_panel.show_picture(picture)
-        self.nal_tree_model.set_picture(picture)
+        self.nal_tree_model.set_picture(picture, self.navigator.current_frame)
         self.nal_tree.expandAll()
         self.reference_panel.set_current_poc(picture.poc)
         if self._backend is not None:
@@ -578,10 +587,14 @@ class MainWindow(QMainWindow):
         )
         self.navigator.set_frame_count(0)
         self.syntax_panel.show_empty()
+        self.prediction_panel.show_empty()
+        self.transform_panel.show_empty()
+        self.coefficient_panel.show_empty()
+        self.reference_panel.show_empty()
         self.search_panel.show_empty()
         self.reconstruction_panel.show_empty()
         self.statistics_panel.show_empty()
-        self.nal_tree_model.set_picture(None)
+        self.nal_tree_model.set_picture(None, 0)
         self._update_status()
 
     def _update_status(self) -> None:

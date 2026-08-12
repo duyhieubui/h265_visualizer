@@ -46,6 +46,8 @@ _HEATMAP_MODES = {
     OverlayMode.QP_HEATMAP,
     OverlayMode.DEPTH_HEATMAP,
     OverlayMode.PRED_MODE_MAP,
+    OverlayMode.BIT_COST_MAP,
+    OverlayMode.MV_MAP,
 }
 
 _SELECTION_PEN = QPen(QColor(255, 0, 0, 255), 2)
@@ -259,10 +261,8 @@ class FrameView(QGraphicsView):
         else:
             self._zoom /= factor
         self._zoom = max(0.1, min(self._zoom, 50.0))
-        self.setTransform(
-            self.transform()
-            .scale(self._zoom, self._zoom)
-        )
+        self.resetTransform()
+        self.scale(self._zoom, self._zoom)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

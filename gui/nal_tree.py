@@ -24,13 +24,15 @@ class NalTreeModel(QStandardItemModel):
         self.setHorizontalHeaderLabels(["NAL Unit", "Type", "Offset", "Size"])
         self._bitstream: Bitstream | None = None
         self._picture: Picture | None = None
+        self._current_frame: int = 0
 
     def set_bitstream(self, bitstream: Bitstream) -> None:
         self._bitstream = bitstream
         self._rebuild()
 
-    def set_picture(self, picture: Picture | None) -> None:
+    def set_picture(self, picture: Picture | None, frame_index: int = 0) -> None:
         self._picture = picture
+        self._current_frame = frame_index
         self._rebuild()
 
     def _rebuild(self) -> None:
@@ -75,16 +77,13 @@ class NalTreeModel(QStandardItemModel):
                 group_item.appendRow([name_item, type_col, off_col, size_col])
 
                 if is_vcl(nal.nal_type) and self._picture is not None:
-                    if vcl_index < self._picture.width * self._picture.height:
-                        pass
-                    self._add_coding_tree(name_item, vcl_index)
+                    if vcl_index == self._current_frame:
+                        self._add_coding_tree(name_item, vcl_index)
                     vcl_index += 1
 
     def _add_coding_tree(self, parent_item: QStandardItem, frame_index: int) -> None:
         """Add CTU/CU/PU/TU hierarchy under a VCL NAL item."""
         if self._picture is None:
-            return
-        if frame_index != 0:
             return
 
         slice_item = QStandardItem("Slice 0")
