@@ -53,8 +53,8 @@ _HEATMAP_MODES = {
 _SELECTION_PEN = QPen(QColor(255, 0, 0, 255), 2)
 _MV_PEN = QPen(QColor(255, 255, 0, 220), 1)
 
-_MV_TRIANGLES = ["›", "▾", "‹", "▴"]
-_MV_TRIANGLE_FONT = QFont("Segoe UI Symbol", 6)
+_MV_ARROWS = ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"]
+_MV_ARROW_FONT = QFont("Segoe UI Symbol", 7)
 _MV_ZERO_SYMBOL = "·"
 _MV_ZERO_FONT = QFont("Segoe UI Symbol", 8)
 _MV_SMALL_THRESHOLD = 8.0
@@ -216,12 +216,12 @@ class FrameScene(QGraphicsScene):
                 )
             else:
                 angle_deg = np.degrees(np.arctan2(dy, dx))
-                idx = int((angle_deg + 360 + 45) // 90) % 4
-                painter.setFont(_MV_TRIANGLE_FONT)
+                idx = int((angle_deg + 360 + 22.5) // 45) % 8
+                painter.setFont(_MV_ARROW_FONT)
                 painter.drawText(
-                    QRectF(cx - 4, cy - 4, 8, 8),
+                    QRectF(cx - 5, cy - 5, 10, 10),
                     Qt.AlignmentFlag.AlignCenter,
-                    _MV_TRIANGLES[idx],
+                    _MV_ARROWS[idx],
                 )
         else:
             ex = cx + dx
