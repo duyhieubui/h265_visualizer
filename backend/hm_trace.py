@@ -86,6 +86,9 @@ def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
         "mode_candidates": [
             mc.to_trace_dict() for mc in cu.mode_candidates
         ],
+        "original_y": cu.original_y,
+        "original_cb": cu.original_cb,
+        "original_cr": cu.original_cr,
     }
     return d
 
@@ -133,6 +136,9 @@ def tu_to_trace_dict(tu: TU) -> dict[str, Any]:
         "coeff_cr": tu.coeff_cr,
         "inverse_quant_y": tu.inverse_quant_y,
         "residual_y": tu.residual_y,
+        "recon_y": tu.recon_y,
+        "recon_cb": tu.recon_cb,
+        "recon_cr": tu.recon_cr,
     }
     return d
 
@@ -184,6 +190,9 @@ def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
             ModeCandidate.from_trace_dict(mc)
             for mc in d.get("mode_candidates", [])
         ],
+        original_y=d.get("original_y"),
+        original_cb=d.get("original_cb"),
+        original_cr=d.get("original_cr"),
         source=source,
     )
 
@@ -233,6 +242,9 @@ def trace_dict_to_tu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
         coeff_cr=d.get("coeff_cr"),
         inverse_quant_y=d.get("inverse_quant_y"),
         residual_y=d.get("residual_y"),
+        recon_y=d.get("recon_y"),
+        recon_cb=d.get("recon_cb"),
+        recon_cr=d.get("recon_cr"),
         source=source,
     )
 

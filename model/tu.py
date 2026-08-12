@@ -34,4 +34,8 @@ class TU:
     original_cb: np.ndarray | None = None
     original_cr: np.ndarray | None = None
 
+    recon_y: np.ndarray | None = None
+    recon_cb: np.ndarray | None = None
+    recon_cr: np.ndarray | None = None
+
     source: DataSource = DataSource.BITSTREAM

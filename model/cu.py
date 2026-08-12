@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from model.pu import PU
 from model.tu import TU
 from model.data_source import DataSource
@@ -31,5 +33,9 @@ class CU:
     children: list["CU"] = field(default_factory=list)
 
     mode_candidates: list["ModeCandidate"] = field(default_factory=list)
+
+    original_y: np.ndarray | None = None
+    original_cb: np.ndarray | None = None
+    original_cr: np.ndarray | None = None
 
     source: DataSource = DataSource.BITSTREAM

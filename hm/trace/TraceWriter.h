@@ -60,6 +60,10 @@ struct TUData {
     std::vector<int32_t> coeff_y;
     std::vector<int32_t> coeff_cb;
     std::vector<int32_t> coeff_cr;
+    // Reconstruction samples (decoder trace)
+    std::vector<int16_t> recon_y;
+    std::vector<int16_t> recon_cb;
+    std::vector<int16_t> recon_cr;
 };
 
 struct ModeCandidate {
@@ -94,6 +98,10 @@ struct CUData {
     std::vector<TUData> tus;
     std::vector<CUData> children;
     std::vector<ModeCandidate> mode_candidates;
+    // Original samples (encoder trace)
+    std::vector<int16_t> original_y;
+    std::vector<int16_t> original_cb;
+    std::vector<int16_t> original_cr;
 };
 
 struct CTUData {

@@ -464,6 +464,29 @@ class TestRealHMBackend:
 
         backend.close()
 
+    def test_trace_has_reconstruction_samples(self):
+        """TUs should have reconstruction sample arrays."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        pic = backend.load_picture(0)
+        found_recon = False
+        for ctu in pic.ctus:
+            for cu in ctu.cus:
+                for tu in cu.tus:
+                    if tu.recon_y is not None:
+                        found_recon = True
+                        assert tu.recon_y.shape == (tu.height, tu.width)
+                for child in cu.children:
+                    for tu in child.tus:
+                        if tu.recon_y is not None:
+                            found_recon = True
+        assert found_recon, "Expected at least one TU with reconstruction samples"
+
+        backend.close()
+
 
 @hm_available
 class TestRealHMHashCorrelation:

@@ -111,6 +111,27 @@ public:
         m_data.insert(m_data.end(), p, p + nbytes);
     }
 
+    void write_bin_raw(const void* data, size_t nbytes) {
+        if (nbytes == 0) {
+            write_nil();
+            return;
+        }
+        if (nbytes <= 0xFF) {
+            m_data.push_back(0xC4);
+            m_data.push_back(static_cast<uint8_t>(nbytes));
+        } else if (nbytes <= 0xFFFF) {
+            m_data.push_back(0xC5);
+            m_data.push_back((nbytes >> 8) & 0xFF);
+            m_data.push_back(nbytes & 0xFF);
+        } else {
+            m_data.push_back(0xC6);
+            for (int i = 3; i >= 0; i--)
+                m_data.push_back((nbytes >> (i * 8)) & 0xFF);
+        }
+        const uint8_t* p = static_cast<const uint8_t*>(data);
+        m_data.insert(m_data.end(), p, p + nbytes);
+    }
+
     const std::vector<uint8_t>& data() const { return m_data; }
     void clear() { m_data.clear(); }
 
@@ -130,6 +151,20 @@ static void encode_array(MsgpackBuffer& buf, const std::vector<int32_t>& arr,
         buf.write_i32(s);
     buf.write_str("bytes");
     buf.write_bin(arr);
+}
+
+// Encode int16 array (for sample data: reconstruction, original)
+static void encode_array_i16(MsgpackBuffer& buf, const std::vector<int16_t>& arr,
+                             const std::vector<int>& shape) {
+    buf.write_map_header(3);
+    buf.write_str("dtype");
+    buf.write_str("int16");
+    buf.write_str("shape");
+    buf.write_array_header(shape.size());
+    for (int s : shape)
+        buf.write_i32(s);
+    buf.write_str("bytes");
+    buf.write_bin_raw(arr.data(), arr.size() * sizeof(int16_t));
 }
 
 static void encode_mv(MsgpackBuffer& buf, const MVData& mv) {
@@ -161,7 +196,7 @@ static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
 }
 
 static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
-    buf.write_map_header(10);
+    buf.write_map_header(13);
     buf.write_str("x");           buf.write_i32(tu.x);
     buf.write_str("y");           buf.write_i32(tu.y);
     buf.write_str("width");       buf.write_i32(tu.width);
@@ -172,6 +207,9 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("coeff_y");     encode_array(buf, tu.coeff_y, {(int)tu.height, (int)tu.width});
     buf.write_str("coeff_cb");    encode_array(buf, tu.coeff_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
     buf.write_str("coeff_cr");    encode_array(buf, tu.coeff_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("recon_y");     encode_array_i16(buf, tu.recon_y, {(int)tu.height, (int)tu.width});
+    buf.write_str("recon_cb");    encode_array_i16(buf, tu.recon_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("recon_cr");    encode_array_i16(buf, tu.recon_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
 }
 
 // Encode ModeCandidate as a msgpack map
@@ -199,7 +237,7 @@ static void encode_mode_candidate(MsgpackBuffer& buf, const ModeCandidate& mc) {
 }
 
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
-    buf.write_map_header(13);
+    buf.write_map_header(16);
     buf.write_str("x");           buf.write_i32(cu.x);
     buf.write_str("y");           buf.write_i32(cu.y);
     buf.write_str("width");       buf.write_i32(cu.width);
@@ -225,6 +263,9 @@ static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
     buf.write_array_header(cu.mode_candidates.size());
     for (size_t i = 0; i < cu.mode_candidates.size(); i++)
         encode_mode_candidate(buf, cu.mode_candidates[i]);
+    buf.write_str("original_y");   encode_array_i16(buf, cu.original_y, {(int)cu.height, (int)cu.width});
+    buf.write_str("original_cb");  encode_array_i16(buf, cu.original_cb, {(int)(cu.height>>1), (int)(cu.width>>1)});
+    buf.write_str("original_cr");  encode_array_i16(buf, cu.original_cr, {(int)(cu.height>>1), (int)(cu.width>>1)});
 }
 
 static void encode_ctu(MsgpackBuffer& buf, const CTUData& ctu) {

@@ -306,6 +306,60 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
         }
     }
 
+    // Collect reconstruction samples from the decoded picture
+    {
+        TComPic* pic = pCtu->getPic();
+        if (pic) {
+            TComPicYuv* recYuv = pic->getPicYuvRec();
+            if (recYuv) {
+                Int stride = recYuv->getStride(COMPONENT_Y);
+                Int strideC = recYuv->getStride(COMPONENT_Cb);
+
+                // Luma reconstruction
+                if (tu.width > 0 && tu.height > 0) {
+                    const Pel* recLuma = recYuv->getAddr(COMPONENT_Y);
+                    if (recLuma) {
+                        for (Int row = 0; row < tu.height; row++) {
+                            for (Int col = 0; col < tu.width; col++) {
+                                tu.recon_y.push_back(
+                                    static_cast<int16_t>(recLuma[(tu.y + row) * stride + (tu.x + col)])
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // Chroma reconstruction (4:2:0)
+                Int chromaW = tu.width >> 1;
+                Int chromaH = tu.height >> 1;
+                if (chromaW > 0 && chromaH > 0) {
+                    const Pel* recCb = recYuv->getAddr(COMPONENT_Cb);
+                    const Pel* recCr = recYuv->getAddr(COMPONENT_Cr);
+                    Int chromaX = tu.x >> 1;
+                    Int chromaY = tu.y >> 1;
+                    if (recCb) {
+                        for (Int row = 0; row < chromaH; row++) {
+                            for (Int col = 0; col < chromaW; col++) {
+                                tu.recon_cb.push_back(
+                                    static_cast<int16_t>(recCb[(chromaY + row) * strideC + (chromaX + col)])
+                                );
+                            }
+                        }
+                    }
+                    if (recCr) {
+                        for (Int row = 0; row < chromaH; row++) {
+                            for (Int col = 0; col < chromaW; col++) {
+                                tu.recon_cr.push_back(
+                                    static_cast<int16_t>(recCr[(chromaY + row) * strideC + (chromaX + col)])
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     cu.tus.push_back(tu);
 
     return cu;
