@@ -350,16 +350,114 @@ class TestRealHMBackend:
         backend = HMDecoderBackend()
         backend.open(FIXTURE_HEVC_HM)
 
-        # Without a trace, the backend can't infer dimensions from the bitstream
-        # (SPS parsing is not yet implemented). When picture_count is 0, we
-        # verify that at least the decoder ran without crashing.
         count = backend.picture_count()
-        if count > 0:
-            pic = backend.load_picture(0)
-            assert pic.width == WIDTH
-            assert pic.height == HEIGHT
-            assert pic.reconstructed_y is not None
-            assert pic.reconstructed_y.shape == (HEIGHT, WIDTH)
+        assert count == FRAMES
+
+        pic = backend.load_picture(0)
+        assert pic.width == WIDTH
+        assert pic.height == HEIGHT
+        assert pic.reconstructed_y is not None
+        assert pic.reconstructed_y.shape == (HEIGHT, WIDTH)
+
+        backend.close()
+
+    def test_backend_generates_trace(self):
+        """Backend should auto-generate a trace with --TraceOutput."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        assert backend._trace_reader is not None
+        assert backend.picture_count() == FRAMES
+
+        backend.close()
+
+    def test_trace_has_real_cu_tree(self):
+        """Trace should contain real CU/PU/TU data from the decoder."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        pic = backend.load_picture(0)
+        assert len(pic.ctus) > 0
+
+        ctu = pic.ctus[0]
+        assert ctu.address == 0
+        assert ctu.width > 0
+        assert ctu.height > 0
+        assert len(ctu.cus) > 0
+
+        # CU tree should have real depth (children or PUs)
+        cu = ctu.cus[0]
+        assert cu.qp > 0
+        assert cu.pred_mode in ("INTRA", "INTER", "SKIP")
+        # Either has children (split) or PUs (leaf)
+        assert len(cu.children) > 0 or len(cu.pus) > 0
+
+        backend.close()
+
+    def test_trace_has_slice_info(self):
+        """Trace pictures should have correct slice type and NAL type."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        for i in range(FRAMES):
+            pic = backend.load_picture(i)
+            assert pic.poc == i
+            assert pic.slice_type in ("I", "P", "B")
+            assert pic.nal_type != ""
+
+        backend.close()
+
+    def test_trace_has_intra_modes(self):
+        """Intra CUs should have intra_luma_mode set."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        pic = backend.load_picture(0)
+        # All frames are I-slices, so all CUs should be intra
+        found_intra_pu = False
+        for ctu in pic.ctus:
+            for cu in ctu.cus:
+                if cu.pred_mode == "INTRA" and cu.pus:
+                    pu = cu.pus[0]
+                    if pu.intra_luma_mode is not None:
+                        found_intra_pu = True
+                for child in cu.children:
+                    if child.pred_mode == "INTRA" and child.pus:
+                        pu = child.pus[0]
+                        if pu.intra_luma_mode is not None:
+                            found_intra_pu = True
+        assert found_intra_pu, "Expected at least one intra PU with intra_luma_mode"
+
+        backend.close()
+
+    def test_trace_has_tu_cbf(self):
+        """TUs should have CBF flags."""
+        from backend.hm_decoder import HMDecoderBackend
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        pic = backend.load_picture(0)
+        found_tu = False
+        for ctu in pic.ctus:
+            for cu in ctu.cus:
+                for tu in cu.tus:
+                    found_tu = True
+                    assert tu.cbf_y in (0, 1)
+                    assert tu.cbf_cb in (0, 1)
+                    assert tu.cbf_cr in (0, 1)
+                for child in cu.children:
+                    for tu in child.tus:
+                        found_tu = True
+        assert found_tu, "Expected at least one TU with CBF flags"
 
         backend.close()
 

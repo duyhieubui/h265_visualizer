@@ -60,18 +60,32 @@ class HMDecoderBackend(CodecBackend):
         # Try to decode; if it fails but a trace exists, load trace-only
         decode_ok = True
         try:
-            self._run_decoder()
+            self._run_decoder(generate_trace=(trace_path is None))
         except (FileNotFoundError, subprocess.CalledProcessError):
             decode_ok = False
 
         if self._trace_path.exists():
-            self._trace_reader = TraceReader(self._trace_path)
-            self._trace_reader.open()
-            self._picture_count = self._trace_reader.picture_count
-            hdr = self._trace_reader.header
-            self._width = hdr.width
-            self._height = hdr.height
-            self._bit_depth = hdr.bit_depth
+            # If the trace file is empty/corrupt (decoder crashed mid-write),
+            # fall back to SPS inference
+            try:
+                self._trace_reader = TraceReader(self._trace_path)
+                self._trace_reader.open()
+                self._picture_count = self._trace_reader.picture_count
+                hdr = self._trace_reader.header
+                self._width = hdr.width
+                self._height = hdr.height
+                self._bit_depth = hdr.bit_depth
+                # C++ trace header may have width=0 if SPS wasn't available
+                # at header-writing time; infer from bitstream as fallback
+                if self._width == 0 or self._height == 0:
+                    self._infer_dimensions()
+            except (ValueError, EOFError):
+                # Trace file is corrupt — fall back to SPS inference
+                self._trace_reader = None
+                if decode_ok:
+                    self._infer_dimensions()
+                else:
+                    raise
         elif decode_ok:
             self._trace_reader = None
             self._infer_dimensions()
@@ -88,7 +102,7 @@ class HMDecoderBackend(CodecBackend):
         if self._trace_reader is None and self._yuv_data is not None:
             self._compute_frame_count_from_yuv()
 
-    def _run_decoder(self) -> None:
+    def _run_decoder(self, generate_trace: bool = True) -> None:
         if not self._hm_exe.exists():
             raise FileNotFoundError(
                 f"HM decoder not found at {self._hm_exe}. "
@@ -99,11 +113,17 @@ class HMDecoderBackend(CodecBackend):
         import os
         env = get_hm_environment()
 
+        paths.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
         cmd = [
             str(self._hm_exe),
             "-b", str(self._bitstream_path),
             "-o", str(self._yuv_path),
         ]
+
+        if generate_trace:
+            paths.TRACE_DIR.mkdir(parents=True, exist_ok=True)
+            cmd.append("--TraceOutput=" + str(self._trace_path))
 
         subprocess.run(
             cmd,
