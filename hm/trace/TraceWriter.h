@@ -62,6 +62,27 @@ struct TUData {
     std::vector<int32_t> coeff_cr;
 };
 
+struct ModeCandidate {
+    std::string candidate_type;
+    std::string partition_mode;
+    int intra_mode;
+    int ref_idx;
+    MVData* mv;
+    int mvp_idx;
+    int bits;
+    int distortion;
+    int sad;
+    int satd;
+    double lamdba;
+    double rd_cost;
+    int candidate_rank;
+    bool selected_flag;
+
+    ModeCandidate() : intra_mode(-1), ref_idx(-1), mv(NULL), mvp_idx(-1),
+        bits(0), distortion(0), sad(0), satd(0), lamdba(0.0),
+        rd_cost(0.0), candidate_rank(0), selected_flag(false) {}
+};
+
 struct CUData {
     int x, y, width, height;
     int depth;
@@ -72,6 +93,7 @@ struct CUData {
     std::vector<PUData> pus;
     std::vector<TUData> tus;
     std::vector<CUData> children;
+    std::vector<ModeCandidate> mode_candidates;
 };
 
 struct CTUData {

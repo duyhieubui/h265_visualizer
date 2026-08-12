@@ -61,6 +61,13 @@ public:
     void write_bool(bool b) {
         m_data.push_back(b ? 0xC3 : 0xC2);
     }
+    void write_f64(double v) {
+        m_data.push_back(0xCB);
+        uint64_t u;
+        std::memcpy(&u, &v, sizeof(u));
+        for (int i = 7; i >= 0; i--)
+            m_data.push_back((u >> (i * 8)) & 0xFF);
+    }
     void write_nil() { m_data.push_back(0xC0); }
 
     void write_map_header(size_t n) {
@@ -167,8 +174,32 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("coeff_cr");    encode_array(buf, tu.coeff_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
 }
 
+// Encode ModeCandidate as a msgpack map
+static void encode_mode_candidate(MsgpackBuffer& buf, const ModeCandidate& mc) {
+    buf.write_map_header(14);
+    buf.write_str("candidate_type");    buf.write_str(mc.candidate_type);
+    buf.write_str("partition_mode");    buf.write_str(mc.partition_mode);
+    buf.write_str("intra_mode");        buf.write_i32(mc.intra_mode);
+    buf.write_str("ref_idx");           buf.write_i32(mc.ref_idx);
+    buf.write_str("mv");
+    if (mc.mv) {
+        encode_mv(buf, *mc.mv);
+    } else {
+        buf.write_nil();
+    }
+    buf.write_str("mvp_idx");           buf.write_i32(mc.mvp_idx);
+    buf.write_str("bits");              buf.write_i32(mc.bits);
+    buf.write_str("distortion");        buf.write_i32(mc.distortion);
+    buf.write_str("sad");               buf.write_i32(mc.sad);
+    buf.write_str("satd");              buf.write_i32(mc.satd);
+    buf.write_str("lambda");            buf.write_f64(mc.lamdba);
+    buf.write_str("rd_cost");           buf.write_f64(mc.rd_cost);
+    buf.write_str("candidate_rank");    buf.write_i32(mc.candidate_rank);
+    buf.write_str("selected_flag");     buf.write_bool(mc.selected_flag);
+}
+
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
-    buf.write_map_header(12);
+    buf.write_map_header(13);
     buf.write_str("x");           buf.write_i32(cu.x);
     buf.write_str("y");           buf.write_i32(cu.y);
     buf.write_str("width");       buf.write_i32(cu.width);
@@ -190,6 +221,10 @@ static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
     buf.write_array_header(cu.children.size());
     for (const auto& child : cu.children)
         encode_cu(buf, child);
+    buf.write_str("mode_candidates");
+    buf.write_array_header(cu.mode_candidates.size());
+    for (size_t i = 0; i < cu.mode_candidates.size(); i++)
+        encode_mode_candidate(buf, cu.mode_candidates[i]);
 }
 
 static void encode_ctu(MsgpackBuffer& buf, const CTUData& ctu) {
