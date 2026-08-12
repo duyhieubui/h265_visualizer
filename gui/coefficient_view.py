@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
+    QHeaderView,
     QLabel,
     QScrollArea,
     QTableWidget,
@@ -56,6 +57,9 @@ class CoefficientPanel(QWidget):
         self._tabs.addTab(self._image_label, "Magnitude")
 
         self._table = QTableWidget()
+        self._table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
         self._tabs.addTab(self._table, "Matrix values")
 
         layout.addWidget(self._tabs)
