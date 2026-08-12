@@ -31,6 +31,7 @@ _PIPELINE_STAGES = [
     "Inverse quantized",
     "Inverse transform residual",
     "Reconstructed residual",
+    "Reconstruction",
 ]
 
 
@@ -143,16 +144,19 @@ class TransformPanel(QWidget):
             inverse_quant = tu.inverse_quant_y
             residual = tu.residual_y
             original = tu.original_y
+            recon = tu.recon_y
         elif comp == 1:
             coeff = tu.coeff_cb
             inverse_quant = tu.inverse_quant_cb
             residual = tu.residual_cb
             original = tu.original_cb
+            recon = tu.recon_cb
         else:
             coeff = tu.coeff_cr
             inverse_quant = tu.inverse_quant_cr
             residual = tu.residual_cr
             original = tu.original_cr
+            recon = tu.recon_cr
 
         if stage == 0:
             return original
@@ -168,6 +172,8 @@ class TransformPanel(QWidget):
             return inverse_quant
         elif stage == 6:
             return residual
+        elif stage == 7:
+            return recon
         return None
 
     def _display_array(self, arr: np.ndarray) -> None:

@@ -487,6 +487,38 @@ class TestRealHMBackend:
 
         backend.close()
 
+    def test_trace_reconstruction_matches_yuv(self):
+        """TU reconstruction samples should match the decoded YUV."""
+        from backend.hm_decoder import HMDecoderBackend
+        import numpy as np
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_HM)
+
+        pic = backend.load_picture(0)
+        assert pic.reconstructed_y is not None
+
+        for ctu in pic.ctus:
+            for cu in ctu.cus:
+                for tu in cu.tus:
+                    if tu.recon_y is not None and tu.recon_y.shape == (tu.height, tu.width):
+                        region = pic.reconstructed_y[
+                            tu.y : tu.y + tu.height,
+                            tu.x : tu.x + tu.width,
+                        ]
+                        assert np.array_equal(
+                            tu.recon_y.astype(np.uint8), region
+                        ), f"Recon mismatch at TU ({tu.x}, {tu.y})"
+                        break
+                else:
+                    continue
+                break
+            else:
+                continue
+            break
+
+        backend.close()
+
 
 @hm_available
 class TestRealHMHashCorrelation:

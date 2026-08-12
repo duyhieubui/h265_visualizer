@@ -218,6 +218,7 @@ class TestHeatmapOverlays:
             OverlayMode.QP_HEATMAP,
             OverlayMode.DEPTH_HEATMAP,
             OverlayMode.PRED_MODE_MAP,
+            OverlayMode.BIT_COST_MAP,
         ]:
             main_window._set_overlay(mode)
             assert main_window._overlay_mode == mode

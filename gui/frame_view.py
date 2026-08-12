@@ -31,6 +31,7 @@ class OverlayMode(Enum):
     QP_HEATMAP = auto()
     DEPTH_HEATMAP = auto()
     PRED_MODE_MAP = auto()
+    BIT_COST_MAP = auto()
 
 
 _OVERLAY_COLORS = {
@@ -98,12 +99,15 @@ class FrameScene(QGraphicsScene):
             render_qp_heatmap,
             render_depth_heatmap,
             render_pred_mode_map,
+            render_bit_cost_map,
         )
 
         if self._overlay_mode == OverlayMode.QP_HEATMAP:
             heatmap = render_qp_heatmap(self._picture)
         elif self._overlay_mode == OverlayMode.DEPTH_HEATMAP:
             heatmap = render_depth_heatmap(self._picture)
+        elif self._overlay_mode == OverlayMode.BIT_COST_MAP:
+            heatmap = render_bit_cost_map(self._picture)
         else:
             heatmap = render_pred_mode_map(self._picture)
 

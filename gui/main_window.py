@@ -183,6 +183,7 @@ class MainWindow(QMainWindow):
             OverlayMode.QP_HEATMAP,
             OverlayMode.DEPTH_HEATMAP,
             OverlayMode.PRED_MODE_MAP,
+            OverlayMode.BIT_COST_MAP,
         ]:
             act = QAction(mode.name, self)
             act.setCheckable(True)
