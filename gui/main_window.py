@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import QItemSelectionModel, Qt
+from PyQt6.QtCore import QItemSelectionModel, Qt, QTimer
 from PyQt6.QtGui import QAction, QActionGroup
 from PyQt6.QtWidgets import (
     QDockWidget,
     QFileDialog,
+    QHeaderView,
     QMainWindow,
     QMessageBox,
     QStatusBar,
@@ -119,12 +120,18 @@ class MainWindow(QMainWindow):
         self.nal_tree.setSelectionBehavior(
             QTreeView.SelectionBehavior.SelectRows
         )
+        self.nal_tree.setRootIsDecorated(True)
+        self.nal_tree.setUniformRowHeights(True)
+        self.nal_tree.header().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.ResizeToContents
+        )
         self.nal_tree.selectionModel().selectionChanged.connect(
             self._on_nal_selection_changed
         )
 
         left_dock = QDockWidget("Bitstream", self)
         left_dock.setWidget(self.nal_tree)
+        left_dock.setMinimumWidth(300)
         left_dock.setFeatures(
             QDockWidget.DockWidgetFeature.DockWidgetMovable
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
@@ -268,6 +275,14 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------ #
     # Overlay / view controls
     # ------------------------------------------------------------------ #
+    def _expand_tree(self) -> None:
+        """Expand all NAL tree items after the model has settled.
+
+        Deferred to the next event-loop iteration so the QTreeView has
+        processed the model reset before expanding.
+        """
+        QTimer.singleShot(0, self.nal_tree.expandAll)
+
     def _set_overlay(self, mode: OverlayMode) -> None:
         self._overlay_mode = mode
         self.frame_view.set_overlay_mode(mode)
@@ -536,7 +551,7 @@ class MainWindow(QMainWindow):
         self.reconstruction_panel.set_picture(picture)
         self.statistics_panel.show_picture(picture)
         self.nal_tree_model.set_picture(picture, self.navigator.current_frame)
-        self.nal_tree.expandAll()
+        self._expand_tree()
         self.reference_panel.set_current_poc(picture.poc)
         if self._backend is not None:
             self.reference_panel.set_frame_loader(
@@ -606,7 +621,7 @@ class MainWindow(QMainWindow):
         # Parse NAL units for the tree (always works, no decoder needed)
         self._bitstream = parse_bitstream(path)
         self.nal_tree_model.set_bitstream(self._bitstream)
-        self.nal_tree.expandAll()
+        self._expand_tree()
 
         # Close any previous backend
         if self._backend is not None:
