@@ -262,6 +262,24 @@ class FrameView(QGraphicsView):
         """Scroll the view to make a block visible (no zoom change)."""
         self.ensureVisible(QRectF(x, y, w, h), 50, 50)
 
+    def zoom_in(self) -> None:
+        self._zoom = min(self._zoom * 1.25, 50.0)
+        self.resetTransform()
+        self.scale(self._zoom, self._zoom)
+
+    def zoom_out(self) -> None:
+        self._zoom = max(self._zoom / 1.25, 0.1)
+        self.resetTransform()
+        self.scale(self._zoom, self._zoom)
+
+    def zoom_fit(self) -> None:
+        if self._scene._picture is not None:
+            self.fitInView(
+                QRectF(0, 0, self._scene._picture.width, self._scene._picture.height),
+                Qt.AspectRatioMode.KeepAspectRatio,
+            )
+            self._zoom = self.transform().m11()
+
     def wheelEvent(self, event) -> None:
         factor = 1.15
         if event.angleDelta().y() > 0:

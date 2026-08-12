@@ -207,6 +207,20 @@ class MainWindow(QMainWindow):
         mv_act.triggered.connect(self._toggle_mv)
         toolbar.addAction(mv_act)
 
+        toolbar.addSeparator()
+
+        zoom_in_act = QAction("Zoom +", self)
+        zoom_in_act.triggered.connect(self.frame_view.zoom_in)
+        toolbar.addAction(zoom_in_act)
+
+        zoom_out_act = QAction("Zoom -", self)
+        zoom_out_act.triggered.connect(self.frame_view.zoom_out)
+        toolbar.addAction(zoom_out_act)
+
+        zoom_fit_act = QAction("Zoom Fit", self)
+        zoom_fit_act.triggered.connect(self.frame_view.zoom_fit)
+        toolbar.addAction(zoom_fit_act)
+
         self.navigator = FrameNavigator()
         self.navigator.frameChanged.connect(self._on_frame_changed)
         self.navigator.goToPoc.connect(self._on_go_to_poc)
@@ -237,6 +251,18 @@ class MainWindow(QMainWindow):
         QShortcut(
             QKeySequence("M"), self,
             activated=lambda: self._toggle_mv(not self._show_mv)
+        )
+        QShortcut(
+            QKeySequence("+"), self, activated=self.frame_view.zoom_in
+        )
+        QShortcut(
+            QKeySequence("="), self, activated=self.frame_view.zoom_in
+        )
+        QShortcut(
+            QKeySequence("-"), self, activated=self.frame_view.zoom_out
+        )
+        QShortcut(
+            QKeySequence("0"), self, activated=self.frame_view.zoom_fit
         )
 
     # ------------------------------------------------------------------ #
