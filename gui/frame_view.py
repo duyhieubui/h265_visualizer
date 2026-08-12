@@ -230,16 +230,28 @@ class FrameView(QGraphicsView):
         self.setTransformationAnchor(
             QGraphicsView.ViewportAnchor.AnchorUnderMouse
         )
+        self.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
 
         self._zoom = 1.0
         self._select_level = "AUTO"
 
     def set_picture(self, picture: Picture, rgb: np.ndarray) -> None:
         self._scene.set_picture(picture, rgb)
-        self.fitInView(
-            QRectF(0, 0, picture.width, picture.height),
-            Qt.AspectRatioMode.KeepAspectRatio,
-        )
+        self._zoom_to_fit(picture.width, picture.height)
+
+    def _zoom_to_fit(self, w: int, h: int) -> None:
+        """Fit the given scene rect into the viewport, aligned top-left."""
+        if w <= 0 or h <= 0:
+            return
+        vw = max(1, self.viewport().width())
+        vh = max(1, self.viewport().height())
+        sx = vw / w
+        sy = vh / h
+        self._zoom = min(sx, sy)
+        self.resetTransform()
+        self.scale(self._zoom, self._zoom)
 
     def set_overlay_mode(self, mode: OverlayMode) -> None:
         self._scene.set_overlay_mode(mode)
@@ -254,9 +266,16 @@ class FrameView(QGraphicsView):
         self._scene.set_selected_rect(QRectF(x, y, w, h))
 
     def zoom_to_block(self, x: int, y: int, w: int, h: int) -> None:
-        """Zoom and center the view on a specific block."""
-        self.fitInView(QRectF(x, y, w, h), Qt.AspectRatioMode.KeepAspectRatio)
-        self._zoom = self.transform().m11()
+        """Zoom in on a specific block, keeping it visible."""
+        vw = max(1, self.viewport().width())
+        vh = max(1, self.viewport().height())
+        margin = 20
+        sx = (vw - 2 * margin) / w
+        sy = (vh - 2 * margin) / h
+        self._zoom = min(sx, sy, 50.0)
+        self.resetTransform()
+        self.scale(self._zoom, self._zoom)
+        self.ensureVisible(QRectF(x, y, w, h), margin, margin)
 
     def ensure_block_visible(self, x: int, y: int, w: int, h: int) -> None:
         """Scroll the view to make a block visible (no zoom change)."""
@@ -274,11 +293,9 @@ class FrameView(QGraphicsView):
 
     def zoom_fit(self) -> None:
         if self._scene._picture is not None:
-            self.fitInView(
-                QRectF(0, 0, self._scene._picture.width, self._scene._picture.height),
-                Qt.AspectRatioMode.KeepAspectRatio,
+            self._zoom_to_fit(
+                self._scene._picture.width, self._scene._picture.height
             )
-            self._zoom = self.transform().m11()
 
     def wheelEvent(self, event) -> None:
         factor = 1.15

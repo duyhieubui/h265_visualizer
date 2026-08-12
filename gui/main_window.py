@@ -14,6 +14,8 @@ from PyQt6.QtWidgets import (
     QTabWidget,
     QToolBar,
     QTreeView,
+    QVBoxLayout,
+    QWidget,
 )
 
 from backend.bitstream_parser import parse_bitstream
@@ -111,7 +113,30 @@ class MainWindow(QMainWindow):
     def _build_central(self) -> None:
         self.frame_view = FrameView()
         self.frame_view.blockSelected.connect(self._on_block_selected)
-        self.setCentralWidget(self.frame_view)
+
+        zoom_bar = QToolBar("Zoom")
+        zoom_bar.setMovable(False)
+        zoom_bar.setIconSize(zoom_bar.iconSize())
+
+        zoom_in_act = QAction("Zoom +", self)
+        zoom_in_act.triggered.connect(self.frame_view.zoom_in)
+        zoom_bar.addAction(zoom_in_act)
+
+        zoom_out_act = QAction("Zoom -", self)
+        zoom_out_act.triggered.connect(self.frame_view.zoom_out)
+        zoom_bar.addAction(zoom_out_act)
+
+        zoom_fit_act = QAction("Zoom Fit", self)
+        zoom_fit_act.triggered.connect(self.frame_view.zoom_fit)
+        zoom_bar.addAction(zoom_fit_act)
+
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(zoom_bar)
+        layout.addWidget(self.frame_view)
+        self.setCentralWidget(container)
 
     def _build_docks(self) -> None:
         self.nal_tree_model = NalTreeModel(self)
@@ -213,20 +238,6 @@ class MainWindow(QMainWindow):
         mv_act.setCheckable(True)
         mv_act.triggered.connect(self._toggle_mv)
         toolbar.addAction(mv_act)
-
-        toolbar.addSeparator()
-
-        zoom_in_act = QAction("Zoom +", self)
-        zoom_in_act.triggered.connect(self.frame_view.zoom_in)
-        toolbar.addAction(zoom_in_act)
-
-        zoom_out_act = QAction("Zoom -", self)
-        zoom_out_act.triggered.connect(self.frame_view.zoom_out)
-        toolbar.addAction(zoom_out_act)
-
-        zoom_fit_act = QAction("Zoom Fit", self)
-        zoom_fit_act.triggered.connect(self.frame_view.zoom_fit)
-        toolbar.addAction(zoom_fit_act)
 
         self.navigator = FrameNavigator()
         self.navigator.frameChanged.connect(self._on_frame_changed)
