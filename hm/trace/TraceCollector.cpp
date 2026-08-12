@@ -265,20 +265,36 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
     tu.cbf_cr = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cr);
 
     // Extract quantized coefficients for this TU
-    // The coefficient buffer covers the entire CTU in raster order.
-    // Coefficient offset for luma = absPartIdx * (minCUSize^2)
+    // The coefficient buffer in HM is a flat array covering the entire CTU.
+    // For luma: coefficients are stored in raster-scan order of min-CU blocks,
+    // each min-CU block having (minCUSize^2) coefficients.
+    // The offset for a block at (x, y) within the CTU is:
+    //   (y / minCUSize) * (ctuWidth / minCUSize) * (minCUSize^2)
+    //   + (x / minCUSize) * (minCUSize^2)
     {
         const TComSPS* sps = pCtu->getSlice()->getSPS();
         const Int minCUSize = (1 << sps->getLog2MinCodingBlockSize());
         const Int ctuWidth = sps->getMaxCUWidth();
         const Int coeffBufSize = ctuWidth * ctuWidth;
 
+        // Block position relative to CTU origin
+        const Int blkX = cu.x - pCtu->getCUPelX();
+        const Int blkY = cu.y - pCtu->getCUPelY();
+
+        // Number of min-CU blocks per row in the CTU
+        const Int minCUPerRow = ctuWidth / minCUSize;
+        const Int minCUBlockSize = minCUSize * minCUSize;
+
+        // Block position relative to CTU origin
+        const Int blkInMinCU_X = blkX / minCUSize;
+        const Int blkInMinCU_Y = blkY / minCUSize;
+
         // Luma coefficients
         if (tu.cbf_y) {
             TCoeff* coeffY = pCtu->getCoeff(COMPONENT_Y);
-            Int coeffOffset = uiAbsPartIdx * (minCUSize * minCUSize);
             Int numCoeffs = cu.width * cu.height;
-            // Bounds check
+            // Offset: start at the top-left min-CU block of this CU
+            Int coeffOffset = (blkInMinCU_Y * minCUPerRow + blkInMinCU_X) * minCUBlockSize;
             if (coeffOffset >= 0 && coeffOffset + numCoeffs <= coeffBufSize) {
                 tu.coeff_y.assign(coeffY + coeffOffset, coeffY + coeffOffset + numCoeffs);
             }
@@ -288,18 +304,24 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
         const Int chromaWidth = cu.width >> 1;
         const Int chromaHeight = cu.height >> 1;
         const Int chromaBufSize = (ctuWidth >> 1) * (ctuWidth >> 1);
+        const Int minChromaSize = (minCUSize >> 1) < 1 ? 1 : (minCUSize >> 1);
+        const Int minChromaBlock = minChromaSize * minChromaSize;
+        const Int minChromaPerRow = (ctuWidth >> 1) / minChromaSize;
+        const Int chromaBlkX = (blkX >> 1) / minChromaSize;
+        const Int chromaBlkY = (blkY >> 1) / minChromaSize;
+
         if (tu.cbf_cb && chromaWidth > 0) {
             TCoeff* coeffCb = pCtu->getCoeff(COMPONENT_Cb);
-            Int coeffOffset = (uiAbsPartIdx * (minCUSize * minCUSize)) >> 2;
             Int numCoeffs = chromaWidth * chromaHeight;
+            Int coeffOffset = (chromaBlkY * minChromaPerRow + chromaBlkX) * minChromaBlock;
             if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
                 tu.coeff_cb.assign(coeffCb + coeffOffset, coeffCb + coeffOffset + numCoeffs);
             }
         }
         if (tu.cbf_cr && chromaWidth > 0) {
             TCoeff* coeffCr = pCtu->getCoeff(COMPONENT_Cr);
-            Int coeffOffset = (uiAbsPartIdx * (minCUSize * minCUSize)) >> 2;
             Int numCoeffs = chromaWidth * chromaHeight;
+            Int coeffOffset = (chromaBlkY * minChromaPerRow + chromaBlkX) * minChromaBlock;
             if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
                 tu.coeff_cr.assign(coeffCr + coeffOffset, coeffCr + coeffOffset + numCoeffs);
             }
