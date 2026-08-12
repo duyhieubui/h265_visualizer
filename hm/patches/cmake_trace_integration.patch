@@ -1,0 +1,36 @@
+# HM TraceWriter CMake Integration
+#
+# This patch modifies the HM-18.0 CMake build to compile TraceWriter.cpp
+# and link it into TLibCommon. The trace include path is also added.
+#
+# Apply after cloning HM-18.0:
+#   cd third_party/HM
+#   git apply ../../hm/patches/cmake_trace_integration.patch
+
+diff --git a/source/Lib/TLibCommon/CMakeLists.txt b/source/Lib/TLibCommon/CMakeLists.txt
+index 1111111..2222222 100644
+--- a/source/Lib/TLibCommon/CMakeLists.txt
++++ b/source/Lib/TLibCommon/CMakeLists.txt
+@@ -10,6 +10,9 @@
+ file( GLOB BASE_SRC_FILES "*.cpp" )
+ 
++# HEVC Visualizer trace writer
++set( TRACE_SRC_FILES "${CMAKE_SOURCE_DIR}/../../hm/trace/TraceWriter.cpp" )
++
+ # get include files
+ file( GLOB BASE_INC_FILES "*.h" )
+ 
+@@ -41,7 +44,7 @@
+-set( SRC_FILES ${BASE_SRC_FILES} ${X86_SRC_FILES} ${SSE41_SRC_FILES} ${SSE42_SRC_FILES} ${AVX_SRC_FILES} ${AVX2_SRC_FILES} ${MD5_SRC_FILES} )
++set( SRC_FILES ${BASE_SRC_FILES} ${TRACE_SRC_FILES} ${X86_SRC_FILES} ${SSE41_SRC_FILES} ${SSE42_SRC_FILES} ${AVX_SRC_FILES} ${AVX2_SRC_FILES} ${MD5_SRC_FILES} )
+ 
+ # get include files for x86
+ file( GLOB X86_INC_FILES "x86/*.h" )
+@@ -48,6 +51,9 @@
+ add_library( ${LIB_NAME} STATIC ${SRC_FILES} ${INC_FILES} ${NATVIS_FILES} )
+ 
++# HEVC Visualizer trace include path
++target_include_directories( ${LIB_NAME} PRIVATE "${CMAKE_SOURCE_DIR}/../../hm/trace" )
++
+ # set the folder where to place the projects
+ set_target_properties( ${LIB_NAME}  PROPERTIES FOLDER lib )

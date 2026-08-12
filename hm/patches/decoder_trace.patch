@@ -1,58 +1,86 @@
-# HM Decoder Trace Patch
+# HM Decoder Trace Patch (HM-18.0)
+#
+# Instruments the HM-18.0 decoder to emit normalized trace data via TraceWriter.
+#
+# Verified instrumentation points (function names from HM-18.0 source):
+#
+#   TDecTop::decode()              — TDecTop.cpp:843  — NAL unit dispatch
+#   TDecTop::xDecodeSlice()        — TDecTop.cpp:535  — slice header + decompress
+#   TDecGop::decompressSlice()     — TDecGop.cpp:103  — per-slice CTU loop
+#   TDecSlice::decompressSlice()   — TDecSlice.cpp:71 — CTU-level decode loop
+#   TDecCu::decodeCtu()            — TDecCu.cpp:142   — entropy-decode CTU syntax
+#   TDecCu::decompressCtu()        — TDecCu.cpp:162   — reconstruct CTU
+#   TDecCu::xDecodeCU()            — TDecCu.cpp:189   — recursive CU decode
+#   TDecCu::xDecompressCU()        — TDecCu.cpp:359   — recursive CU reconstruct
+#   TDecCu::xReconInter()          — TDecCu.h:106     — inter prediction recon
+#   TDecCu::xReconIntraQT()        — TDecCu.h:108     — intra prediction recon
+#   TDecEntropy::decodeSkipFlag()  — TDecEntropy.cpp:58
+#   TDecEntropy::decodeMergeFlag() — TDecEntropy.cpp:77
+#   TDecEntropy::decodePredMode()  — TDecEntropy.cpp:102
+#   TDecEntropy::decodePredInfo()  — TDecEntropy.cpp:112
+#   TDecEntropy::decodeIntraDirModeLuma()   — TDecEntropy.cpp:153
+#   TDecEntropy::decodeIntraDirModeChroma() — TDecEntropy.cpp:158
+#   TDecEntropy::decodeCoeff()     — TDecEntropy.cpp:638
+#   TDecEntropy::decodeMvdPU()     — TDecEntropy.cpp:352
+#   TComPrediction::motionCompensation() — TComPrediction.cpp:495
+#   TComTrQuant::invTransformNxN() — TComTrQuant.cpp:1537
+#
+# Apply:
+#   cd third_party/HM
+#   git apply ../../hm/patches/cmake_trace_integration.patch
+#   git apply ../../hm/patches/decoder_trace.patch
+#
+# Status: DRAFT — the diff below shows the instrumentation approach.
+# The actual patch will be finalized once msgpack-c + libzstd are
+# linked into the HM build.
 
-This patch adds trace instrumentation to the HM-18.0 decoder.
-
-## Instrumentation Points
-
-The patch hooks into the following HM decoder functions (names based on
-HM-18.0 source tree):
-
-### NAL / Slice Level
-- `TDecTop::decode()` — capture NAL unit type, temporal ID
-- `TDecSlice::decompressSlice()` — capture slice header info (POC, slice type)
-
-### CTU / CU Level
-- `TComDataCU::decodeCU()` — capture CU geometry, depth, QP, prediction mode
-- `TComDataCU::decodeSkipFlag()` — capture skip flag
-- `TComDataCU::decodeMergeFlag()` — capture merge flag
-
-### PU Level
-- `TComDataCU::decodePU()` — capture PU partition geometry
-- `TComDataCU::decodeInterDir()` — capture inter direction (L0/L1/bi)
-- `TComDataCU::decodeMVP()` — capture motion vectors and reference indices
-- `TComDataCU::decodeIntraDirLuma()` — capture intra luma mode
-- `TComDataCU::decodeIntraDirChroma()` — capture intra chroma mode
-
-### TU Level
-- `TComDataCU::decodeTU()` — capture TU partition geometry
-- `TComDataCU::decodeCoeff()` — capture quantized coefficients, CBF flags
-
-### Reconstruction
-- `TComPrediction::motionCompensation()` — capture prediction samples
-- `TComTrQuant::invTransformNxN()` — capture inverse-quantized coefficients,
-  inverse-transform residual
-- `TComPicYuv::copyToPic()` — capture reconstructed samples
-
-## Patch Application
-
-```bash
-cd third_party/HM
-git apply ../../hm/patches/decoder_trace.patch
-```
-
-## Trace Output
-
-The patch calls `trace::TraceWriter` methods at each instrumentation point.
-The writer produces a `.hmtrace` file (msgpack + zstd) that the Python
-`TraceReader` consumes.
-
-## Build Integration
-
-Add `hm/trace/TraceWriter.cpp` to the HM CMakeLists.txt build targets
-for TAppDecoder (and TAppEncoder for the encoder patch).
-
-## Status
-
-**DRAFT** — This patch is a design document. The actual diff will be
-generated after HM-18.0 source is vendored and the exact function
-signatures are verified against the source tree.
+# === Instrumentation approach ===
+#
+# 1. TDecCu::decodeCtu (TDecCu.cpp:142)
+#    After entropy-decoding the CTU, call:
+#      traceWriter.beginCTU(pCtu->getCtuRsAddr(), pCtu->getCUPelX(),
+#                           pCtu->getCUPelY(), ctuSize, ctuSize);
+#
+# 2. TDecCu::xDecodeCU (TDecCu.cpp:189)
+#    At the leaf CU (no split), after all syntax elements are decoded:
+#      traceWriter.beginCU(x, y, width, height, depth, qp);
+#      // Read from pcCU: getSkipFlag, getPredictionMode, getPartitionSize,
+#      //   getMergeFlag, getIntraDir, getInterDir, getCUMvField, getCbf, getCoeff
+#      traceWriter.endCU();
+#
+# 3. TDecEntropy::decodeSkipFlag (TDecEntropy.cpp:58)
+#    After parsing skip flag:
+#      if (pcCU->getSkipFlag(uiAbsPartIdx))
+#        traceWriter.writeSkipFlag(true);
+#
+# 4. TDecEntropy::decodePredMode (TDecEntropy.cpp:102)
+#    After parsing prediction mode:
+#      PredMode mode = pcCU->getPredictionMode(uiAbsPartIdx);
+#      traceWriter.writePredMode(mode == MODE_INTRA ? "INTRA" : "INTER");
+#
+# 5. TDecEntropy::decodeIntraDirModeLuma (TDecEntropy.cpp:153)
+#    After parsing intra luma direction:
+#      UChar dir = pcCU->getIntraDir(CHANNEL_TYPE_LUMA, uiAbsPartIdx);
+#      traceWriter.writeIntraMode(dir);
+#
+# 6. TDecEntropy::decodeMvdPU (TDecEntropy.cpp:352)
+#    After parsing MVD:
+#      TComMv mv = pcCU->getCUMvField(eRefPicList)->getMv(uiAbsPartIdx);
+#      traceWriter.writeMotionVector(mv.getHor(), mv.getVer(), eRefPicList);
+#
+# 7. TDecEntropy::decodeCoeff (TDecEntropy.cpp:638)
+#    After coefficient decoding, for each TU:
+#      TCoeff* coeff = pcCU->getCoeff(compID);
+#      traceWriter.writeTransformCoeff(coeff, tuSize, compID);
+#
+# 8. TComPrediction::motionCompensation (TComPrediction.cpp:495)
+#    After MC, read prediction samples from pcYuvPred:
+#      traceWriter.writePrediction(samples, listIdx);
+#
+# 9. TComTrQuant::invTransformNxN (TComTrQuant.cpp:1537)
+#    After inverse transform, read residual samples:
+#      traceWriter.writeInverseTransformResidual(pcResidual);
+#
+# 10. TDecCu::xCopyToPic (TDecCu.h:117)
+#     After reconstruction is copied to picture:
+#       traceWriter.writeReconstruction(samples);
