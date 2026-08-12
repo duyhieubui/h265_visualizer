@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum, auto
 
 import numpy as np
-from PyQt6.QtCore import QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import (
     QBrush,
     QColor,
@@ -11,6 +11,7 @@ from PyQt6.QtGui import (
     QImage,
     QPainter,
     QPen,
+    QPolygonF,
 )
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
@@ -54,6 +55,7 @@ _MV_PEN = QPen(QColor(255, 255, 0, 220), 1)
 
 _MV_ARROWS = ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"]
 _MV_ARROW_FONT = QFont("Segoe UI Symbol", 9)
+_MV_SMALL_THRESHOLD = 8.0
 
 
 class FrameScene(QGraphicsScene):
@@ -200,18 +202,33 @@ class FrameScene(QGraphicsScene):
         painter: QPainter,
         cx: float, cy: float, dx: float, dy: float
     ) -> None:
-        ex = cx + dx
-        ey = cy + dy
-        painter.drawLine(int(cx), int(cy), int(ex), int(ey))
+        magnitude = np.sqrt(dx * dx + dy * dy)
 
-        angle_deg = np.degrees(np.arctan2(dy, dx))
-        idx = int((angle_deg + 360 + 22.5) // 45) % 8
-        painter.setFont(_MV_ARROW_FONT)
-        painter.drawText(
-            QRectF(ex - 6, ey - 6, 12, 12),
-            Qt.AlignmentFlag.AlignCenter,
-            _MV_ARROWS[idx],
-        )
+        if magnitude < _MV_SMALL_THRESHOLD:
+            if magnitude < 0.5:
+                return
+            angle_deg = np.degrees(np.arctan2(dy, dx))
+            idx = int((angle_deg + 360 + 22.5) // 45) % 8
+            painter.setFont(_MV_ARROW_FONT)
+            painter.drawText(
+                QRectF(cx - 6, cy - 6, 12, 12),
+                Qt.AlignmentFlag.AlignCenter,
+                _MV_ARROWS[idx],
+            )
+        else:
+            ex = cx + dx
+            ey = cy + dy
+            painter.drawLine(int(cx), int(cy), int(ex), int(ey))
+
+            angle = np.arctan2(dy, dx)
+            arrow_len = 4.0
+            a1 = angle + np.pi - 0.4
+            a2 = angle + np.pi + 0.4
+            poly = QPolygonF()
+            poly.append(QPointF(ex + arrow_len * np.cos(a1), ey + arrow_len * np.sin(a1)))
+            poly.append(QPointF(ex, ey))
+            poly.append(QPointF(ex + arrow_len * np.cos(a2), ey + arrow_len * np.sin(a2)))
+            painter.drawPolyline(poly)
 
 
 class FrameView(QGraphicsView):
