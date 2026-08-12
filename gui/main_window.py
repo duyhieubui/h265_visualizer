@@ -60,12 +60,17 @@ class MainWindow(QMainWindow):
         self._frame_loader.pictureLoaded.connect(self._on_picture_loaded)
         self._frame_loader.loadError.connect(self._on_load_error)
 
-        self._build_menu()
         self._build_central()
         self._build_docks()
+        self._build_menu()
         self._build_toolbar()
         self._build_statusbar()
         self._build_shortcuts()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if hasattr(self, "_right_dock"):
+            self._right_dock.setMaximumWidth(self.width() // 4)
 
     # ------------------------------------------------------------------ #
     # UI construction
@@ -109,6 +114,17 @@ class MainWindow(QMainWindow):
             act.setCheckable(True)
             act.triggered.connect(lambda checked, m=mode: self._set_overlay(m))
             view_menu.addAction(act)
+
+        view_menu.addSeparator()
+        inspector_menu = view_menu.addMenu("Inspector Tabs")
+        self._tab_actions: dict[str, QAction] = {}
+        for name, _panel in self._inspector_tabs:
+            act = QAction(name, self)
+            act.setCheckable(True)
+            act.setChecked(name in self._default_tab_names)
+            act.triggered.connect(lambda checked, n=name: self._toggle_tab(n, checked))
+            inspector_menu.addAction(act)
+            self._tab_actions[name] = act
 
     def _build_central(self) -> None:
         self.frame_view = FrameView()
@@ -176,24 +192,34 @@ class MainWindow(QMainWindow):
         self.statistics_panel = StatisticsPanel()
         self.raw_panel = RawViewPanel()
 
-        self.inspector = QTabWidget()
-        self.inspector.addTab(self.syntax_panel, "Syntax")
-        self.inspector.addTab(self.prediction_panel, "Prediction")
-        self.inspector.addTab(self.transform_panel, "Transform")
-        self.inspector.addTab(self.coefficient_panel, "Coefficients")
-        self.inspector.addTab(self.reconstruction_panel, "Reconstruction")
-        self.inspector.addTab(self.reference_panel, "References")
-        self.inspector.addTab(self.search_panel, "Search")
-        self.inspector.addTab(self.statistics_panel, "Statistics")
-        self.inspector.addTab(self.raw_panel, "Raw")
+        self._inspector_tabs: list[tuple[str, QWidget]] = [
+            ("Syntax", self.syntax_panel),
+            ("Prediction", self.prediction_panel),
+            ("Transform", self.transform_panel),
+            ("Coefficients", self.coefficient_panel),
+            ("Reconstruction", self.reconstruction_panel),
+            ("References", self.reference_panel),
+            ("Search", self.search_panel),
+            ("Statistics", self.statistics_panel),
+            ("Raw", self.raw_panel),
+        ]
+        self._default_tab_names = {
+            "Syntax", "Prediction", "Transform", "Coefficients"
+        }
 
-        right_dock = QDockWidget("Inspector", self)
-        right_dock.setWidget(self.inspector)
-        right_dock.setFeatures(
+        self.inspector = QTabWidget()
+        for name, panel in self._inspector_tabs:
+            if name in self._default_tab_names:
+                self.inspector.addTab(panel, name)
+
+        self._right_dock = QDockWidget("Inspector", self)
+        self._right_dock.setWidget(self.inspector)
+        self._right_dock.setFeatures(
             QDockWidget.DockWidgetFeature.DockWidgetMovable
             | QDockWidget.DockWidgetFeature.DockWidgetFloatable
         )
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, right_dock)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self._right_dock)
+        self._right_dock.setMaximumWidth(self.width() // 4)
 
     def _build_toolbar(self) -> None:
         toolbar = QToolBar("Overlay")
@@ -322,6 +348,25 @@ class MainWindow(QMainWindow):
     def _set_overlay(self, mode: OverlayMode) -> None:
         self._overlay_mode = mode
         self.frame_view.set_overlay_mode(mode)
+
+    def _toggle_tab(self, name: str, visible: bool) -> None:
+        panel = dict(self._inspector_tabs).get(name)
+        if panel is None:
+            return
+        if visible:
+            canonical_idx = next(
+                i for i, (n, _) in enumerate(self._inspector_tabs) if n == name
+            )
+            insert_pos = 0
+            for i in range(canonical_idx):
+                prev_name = self._inspector_tabs[i][0]
+                if self.inspector.indexOf(self._inspector_tabs[i][1]) != -1:
+                    insert_pos += 1
+            self.inspector.insertTab(insert_pos, panel, name)
+        else:
+            idx = self.inspector.indexOf(panel)
+            if idx != -1:
+                self.inspector.removeTab(idx)
 
     def _toggle_mv(self, checked: bool) -> None:
         self._show_mv = checked
