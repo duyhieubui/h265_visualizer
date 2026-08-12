@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from model.slice import ShortTermRefPicSet
+
 
 @dataclass
 class ProfileTierLevel:
@@ -35,6 +37,8 @@ class SPS:
     log2_max_pic_order_cnt_lsb_minus4: int = 0
     log2_min_luma_coding_block_size_minus3: int = 0
     log2_diff_max_min_luma_coding_block_size: int = 0
+    num_short_term_ref_pic_sets: int = 0
+    short_term_ref_pic_sets: list[ShortTermRefPicSet] = field(default_factory=list)
 
     @property
     def bit_depth_luma(self) -> int:

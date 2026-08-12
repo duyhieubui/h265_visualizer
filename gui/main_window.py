@@ -357,6 +357,10 @@ class MainWindow(QMainWindow):
             self.reference_panel.set_frame_loader(
                 self._backend.find_picture_by_poc
             )
+            l0, l1 = self._backend.get_ref_poc_lists(
+                self.navigator.current_frame
+            )
+            self.reference_panel.set_ref_poc_lists(l0, l1)
 
     # ------------------------------------------------------------------ #
     # File operations

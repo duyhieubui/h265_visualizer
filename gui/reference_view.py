@@ -35,6 +35,8 @@ class ReferencePanel(QWidget):
         self._pu: PU | None = None
         self._frame_loader: Callable[[int], Picture | None] | None = None
         self._current_poc: int = 0
+        self._ref_pocs_l0: list[int] = []
+        self._ref_pocs_l1: list[int] = []
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -93,6 +95,13 @@ class ReferencePanel(QWidget):
 
     def set_current_poc(self, poc: int) -> None:
         self._current_poc = poc
+
+    def set_ref_poc_lists(
+        self, l0: list[int] | None = None, l1: list[int] | None = None
+    ) -> None:
+        """Set the reference POC lists from the slice header."""
+        self._ref_pocs_l0 = l0 or []
+        self._ref_pocs_l1 = l1 or []
 
     def show_pu(self, pu: PU) -> None:
         self._pu = pu
@@ -190,14 +199,14 @@ class ReferencePanel(QWidget):
         self._display_with_highlight(label, rgb, src_x, src_y, pu.width, pu.height)
 
     def _estimate_ref_poc(self, ref_idx: int, is_l0: bool) -> int:
-        """Estimate the POC of the reference picture.
+        """Get the POC of the reference picture.
 
-        For simple GOP structures (IPPP...):
-          - L0 ref_idx 0 -> previous POC
-          - L1 ref_idx 0 -> next POC (B slices)
-
-        This is a heuristic; the exact mapping requires the slice header's RPS.
+        Uses the slice header's reference POC lists if available.
+        Falls back to heuristic (current_poc - ref_idx - 1) otherwise.
         """
+        ref_list = self._ref_pocs_l0 if is_l0 else self._ref_pocs_l1
+        if ref_list and ref_idx < len(ref_list):
+            return ref_list[ref_idx]
         if is_l0:
             return max(0, self._current_poc - (ref_idx + 1))
         else:

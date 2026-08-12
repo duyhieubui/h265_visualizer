@@ -102,3 +102,75 @@ class TestPpsParsing:
         assert pps.pps_id == 0
         assert pps.sps_id == 0
         assert pps.dependent_slice_segments_enabled_flag is False
+
+
+class TestShortTermRefPicSet:
+    """Tests for short_term_ref_pic_set parsing in SPS."""
+
+    def test_sps_has_ref_pic_sets(self, fixtures):
+        """SPS should parse short_term_ref_pic_sets without crashing."""
+        if "hevc_hm" not in fixtures:
+            pytest.skip("HM bitstream not available")
+        payloads = _get_nal_payloads(fixtures["hevc_hm"])
+        sps = parse_sps(payloads[33])
+        assert sps.num_short_term_ref_pic_sets >= 0
+        assert len(sps.short_term_ref_pic_sets) == sps.num_short_term_ref_pic_sets
+
+
+class TestSliceHeaderParsing:
+    """Tests for slice header parsing."""
+
+    def test_parse_slice_header_pframes(self, fixtures):
+        """Parse slice headers from P-frame bitstream."""
+        from backend.slice_header_parser import parse_slice_header
+        from model.nal import is_vcl
+        from tests.fixtures import FIXTURE_HEVC_PFrames
+
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+
+        data = FIXTURE_HEVC_PFrames.read_bytes()
+        nals = extract_nal_units(data)
+
+        sps = None
+        pps = None
+        vcl_nals = []
+        for nal in nals:
+            if nal.nal_type == 33 and sps is None:
+                sps = parse_sps(nal.payload)
+            elif nal.nal_type == 34 and pps is None:
+                pps = parse_pps(nal.payload)
+            elif is_vcl(nal.nal_type):
+                vcl_nals.append(nal)
+
+        assert sps is not None
+        assert pps is not None
+        assert len(vcl_nals) > 0
+
+        sh = parse_slice_header(vcl_nals[0].payload, sps, pps, vcl_nals[0].nal_type)
+        assert sh.first_slice_segment_in_pic_flag is True
+        assert sh.slice_type in (0, 1, 2)
+
+    def test_ref_poc_lists(self, fixtures):
+        """get_ref_poc_lists should return reference POCs."""
+        from backend.hm_decoder import HMDecoderBackend
+        from tests.fixtures import FIXTURE_HEVC_PFrames
+
+        if not FIXTURE_HEVC_PFrames.exists():
+            pytest.skip("P-frame bitstream not available")
+
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_PFrames)
+
+        # Frame 0 is I-slice, should have no refs
+        l0, l1 = backend.get_ref_poc_lists(0)
+        assert l0 == []
+        assert l1 == []
+
+        # Frame 1 is P-slice, should have at least one L0 ref
+        if backend.picture_count() > 1:
+            l0, l1 = backend.get_ref_poc_lists(1)
+            assert len(l0) > 0
+            assert l0[0] == 0  # First ref should be POC 0
+
+        backend.close()

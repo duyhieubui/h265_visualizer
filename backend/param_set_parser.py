@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from backend.bitstream_reader import BitstreamReader
 from model.parameter_sets import PPS, SPS, VPS, ProfileTierLevel
+from model.slice import ShortTermRefPicSet
 
 
 def _parse_profile_tier_level(
@@ -197,8 +198,10 @@ def parse_sps(rbsp: bytes) -> SPS:
         pcm_loop_filter_disabled_flag = reader.read_bit()
 
     num_short_term_ref_pic_sets = reader.read_ue()
+    st_rps_list: list[ShortTermRefPicSet] = []
     for i in range(num_short_term_ref_pic_sets):
-        _skip_short_term_ref_pic_set(reader, i, num_short_term_ref_pic_sets)
+        st_rps = _parse_short_term_ref_pic_set(reader, i, num_short_term_ref_pic_sets, st_rps_list)
+        st_rps_list.append(st_rps)
 
     return SPS(
         sps_id=sps_seq_parameter_set_id,
@@ -212,6 +215,8 @@ def parse_sps(rbsp: bytes) -> SPS:
         log2_max_pic_order_cnt_lsb_minus4=log2_max_pic_order_cnt_lsb_minus4,
         log2_min_luma_coding_block_size_minus3=log2_min_luma_coding_block_size_minus3,
         log2_diff_max_min_luma_coding_block_size=log2_diff_max_min_luma_coding_block_size,
+        num_short_term_ref_pic_sets=num_short_term_ref_pic_sets,
+        short_term_ref_pic_sets=st_rps_list,
     )
 
 
@@ -229,34 +234,84 @@ def _skip_scaling_list_data(reader: BitstreamReader) -> None:
                 reader.read_se()
 
 
-def _skip_short_term_ref_pic_set(
+def _parse_short_term_ref_pic_set(
     reader: BitstreamReader,
     st_rps_idx: int,
     num_short_term_ref_pic_sets: int,
-) -> None:
-    """Skip short_term_ref_pic_set() syntax (H.265 §7.4.8)."""
+    prev_sets: list[ShortTermRefPicSet],
+) -> ShortTermRefPicSet:
+    """Parse short_term_ref_pic_set() syntax (H.265 §7.4.8)."""
+    inter_ref_pic_set_prediction_flag = False
     if st_rps_idx != 0:
         inter_ref_pic_set_prediction_flag = reader.read_bit()
-    else:
-        inter_ref_pic_set_prediction_flag = False
 
     if inter_ref_pic_set_prediction_flag:
+        delta_idx = 0
         if st_rps_idx == num_short_term_ref_pic_sets:
-            reader.read_ue()  # delta_idx_minus1
-        reader.read_bit()  # delta_rps_sign
-        reader.read_ue()  # abs_delta_rps_minus1
-        # Would need to know previous RPS to parse the rest
-        # For now, just skip
-        return
+            delta_idx = reader.read_ue() + 1
+        else:
+            delta_idx = 1
+
+        ref_idx = st_rps_idx - delta_idx
+        ref_set = prev_sets[ref_idx]
+        delta_rps_sign = reader.read_bit()
+        abs_delta_rps_minus1 = reader.read_ue()
+        delta_rps = (1 - 2 * delta_rps_sign) * (abs_delta_rps_minus1 + 1)
+
+        num_prev = ref_set.num_negative_pics + ref_set.num_positive_pics
+        result = ShortTermRefPicSet()
+        all_delta_pocs: list[int] = []
+
+        for j in range(num_prev + 1):
+            used_by_curr_pic_flag = reader.read_bit()
+            use_delta_flag = True
+            if st_rps_idx != num_short_term_ref_pic_sets:
+                use_delta_flag = reader.read_bit()
+
+            if used_by_curr_pic_flag and use_delta_flag:
+                dprp = reader.read_ue() + 1
+                poc = (j - 1) + dprp * delta_rps
+                all_delta_pocs.append(poc)
+
+        for d in all_delta_pocs:
+            if d < 0:
+                result.delta_poc_s0.append(d)
+                result.used_by_curr_pic_s0.append(True)
+            else:
+                result.delta_poc_s1.append(d)
+                result.used_by_curr_pic_s1.append(True)
+
+        result.num_negative_pics = len(result.delta_poc_s0)
+        result.num_positive_pics = len(result.delta_poc_s1)
+        return result
 
     num_negative_pics = reader.read_ue()
     num_positive_pics = reader.read_ue()
-    for i in range(num_negative_pics):
-        reader.read_ue()  # delta_poc_s0_minus1
-        reader.read_bit()  # used_by_curr_pic_s0_flag
-    for i in range(num_positive_pics):
-        reader.read_ue()  # delta_poc_s1_minus1
-        reader.read_bit()  # used_by_curr_pic_s1_flag
+
+    delta_poc_s0 = []
+    used_by_curr_pic_s0 = []
+    for _ in range(num_negative_pics):
+        d = reader.read_ue() + 1
+        used = reader.read_bit()
+        delta_poc_s0.append(-d)
+        used_by_curr_pic_s0.append(used)
+
+    delta_poc_s1 = []
+    used_by_curr_pic_s1 = []
+    for _ in range(num_positive_pics):
+        d = reader.read_ue() + 1
+        used = reader.read_bit()
+        delta_poc_s1.append(d)
+        used_by_curr_pic_s1.append(used)
+
+    return ShortTermRefPicSet(
+        num_negative_pics=num_negative_pics,
+        num_positive_pics=num_positive_pics,
+        delta_poc_s0=delta_poc_s0,
+        used_by_curr_pic_s0=used_by_curr_pic_s0,
+        delta_poc_s1=delta_poc_s1,
+        used_by_curr_pic_s1=used_by_curr_pic_s1,
+    )
 
 
 def parse_pps(rbsp: bytes) -> PPS:

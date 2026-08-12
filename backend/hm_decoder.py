@@ -17,11 +17,13 @@ from pathlib import Path
 from backend.base import CodecBackend
 from backend.bitstream_parser import extract_nal_units
 from backend.hm_paths import get_decoder_path, get_hm_environment
-from backend.param_set_parser import parse_sps
+from backend.param_set_parser import parse_sps, parse_pps
+from backend.slice_header_parser import parse_slice_header
 from backend.trace_reader import TraceReader
 from backend.hm_trace import trace_dict_to_picture
 from model.ctu import CTU
 from model.data_source import DataSource
+from model.nal import is_vcl
 from model.picture import Picture
 from rendering.yuv_renderer import read_yuv_frame
 import paths
@@ -249,6 +251,47 @@ class HMDecoderBackend(CodecBackend):
             if pic.poc == poc:
                 return pic
         return None
+
+    def get_ref_poc_lists(self, index: int) -> tuple[list[int], list[int]]:
+        """Get reference POC lists (L0, L1) for the picture at the given index.
+
+        Parses the slice header from the VCL NAL corresponding to this frame.
+        Returns ([], []) if parsing fails.
+        """
+        if self._bitstream_path is None or not self._bitstream_path.exists():
+            return [], []
+
+        data = self._bitstream_path.read_bytes()
+        nals = extract_nal_units(data)
+
+        sps = None
+        pps = None
+        vcl_nals = []
+        for nal in nals:
+            if nal.nal_type == 33 and sps is None:
+                try:
+                    sps = parse_sps(nal.payload)
+                except Exception:
+                    pass
+            elif nal.nal_type == 34 and pps is None:
+                try:
+                    pps = parse_pps(nal.payload)
+                except Exception:
+                    pass
+            elif is_vcl(nal.nal_type):
+                vcl_nals.append(nal)
+
+        if sps is None or pps is None or index >= len(vcl_nals):
+            return [], []
+
+        nal = vcl_nals[index]
+        try:
+            sh = parse_slice_header(nal.payload, sps, pps, nal.nal_type)
+            l0 = sh.get_ref_pocs_l0(sh.poc)
+            l1 = sh.get_ref_pocs_l1(sh.poc)
+            return l0, l1
+        except Exception:
+            return [], []
 
     @staticmethod
     def bitstream_hash(path: str | Path) -> str:
