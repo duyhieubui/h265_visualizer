@@ -23,6 +23,9 @@ FIXTURE_DIR = paths.TEST_OUTPUT_DIR / "fixtures"
 FIXURE_YUV = FIXTURE_DIR / "test_64x64_5frames.yuv"
 FIXTURE_HEVC = FIXTURE_DIR / "test_64x64_5frames.hevc"
 FIXTURE_TRACE = FIXTURE_DIR / "test_64x64_5frames.hmtrace"
+FIXTURE_HEVC_HM = FIXTURE_DIR / "test_64x64_5frames_hevc.hevc"
+FIXTURE_YUV_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.yuv"
+FIXTURE_ENC_CFG = FIXTURE_DIR / "encoder_test.cfg"
 
 WIDTH = 64
 HEIGHT = 64
@@ -122,7 +125,130 @@ def generate_all() -> dict[str, Path]:
     yuv = generate_yuv()
     hevc = generate_hevc()
     trace = generate_trace(hevc)
-    return {"yuv": yuv, "hevc": hevc, "trace": trace}
+    hm = generate_hm_bitstream()
+    paths_dict = {"yuv": yuv, "hevc": hevc, "trace": trace}
+    if hm is not None:
+        paths_dict["hevc_hm"] = hm
+    return paths_dict
+
+
+def generate_hm_bitstream() -> Path | None:
+    """Encode the test YUV with the real HM encoder.
+
+    Returns the path to the real HEVC bitstream, or None if HM is not built.
+    """
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not FIXURE_YUV.exists():
+        generate_yuv()
+
+    try:
+        from backend.hm_paths import get_encoder_path, get_decoder_path, get_hm_environment
+        enc_exe = get_encoder_path()
+        dec_exe = get_decoder_path()
+    except FileNotFoundError:
+        return None
+
+    import subprocess
+    import sys
+    import os
+
+    env = get_hm_environment()
+
+    cfg = _write_encoder_cfg()
+
+    try:
+        subprocess.run(
+            [
+                str(enc_exe), "-c", str(cfg),
+                "-i", str(FIXURE_YUV),
+                "-b", str(FIXTURE_HEVC_HM),
+                "-o", str(FIXTURE_DIR / "test_64x64_5frames_recon.yuv"),
+                "--SourceWidth=64", "--SourceHeight=64",
+                "--FramesToBeEncoded=5", "--FrameRate=25",
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+        subprocess.run(
+            [
+                str(dec_exe),
+                "-b", str(FIXTURE_HEVC_HM),
+                "-o", str(FIXTURE_YUV_HM_DEC),
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+    except Exception:
+        return None
+
+    return FIXTURE_HEVC_HM
+
+
+def _write_encoder_cfg() -> Path:
+    """Write the encoder config file for the test sequence."""
+    cfg_path = FIXTURE_ENC_CFG
+    cfg_path.write_text(
+        "#======== Profile ================\n"
+        "Profile                       : main\n"
+        "#======== Unit definition ================\n"
+        "MaxCUWidth                    : 64\n"
+        "MaxCUHeight                   : 64\n"
+        "MaxPartitionDepth             : 4\n"
+        "QuadtreeTULog2MaxSize         : 5\n"
+        "QuadtreeTULog2MinSize         : 2\n"
+        "QuadtreeTUMaxDepthInter       : 3\n"
+        "QuadtreeTUMaxDepthIntra       : 3\n"
+        "#======== Coding Structure =============\n"
+        "IntraPeriod                   : 1\n"
+        "DecodingRefreshType           : 1\n"
+        "GOPSize                       : 1\n"
+        "ReWriteParamSetsFlag          : 1\n"
+        "#=========== Motion Search =============\n"
+        "FastSearch                    : 1\n"
+        "SearchRange                   : 64\n"
+        "HadamardME                    : 1\n"
+        "FEN                           : 1\n"
+        "FDM                           : 1\n"
+        "#======== Quantization =============\n"
+        "QP                            : 32\n"
+        "RDOQ                          : 1\n"
+        "RDOQTS                        : 1\n"
+        "#=========== Misc. ============\n"
+        "InternalBitDepth              : 8\n"
+        "#=========== Coding Tools =================\n"
+        "SAO                           : 1\n"
+        "AMP                           : 1\n"
+        "TransformSkip                 : 1\n"
+        "TransformSkipFast             : 1\n"
+        "SAOLcuBoundary                : 0\n"
+        "#============ Slices ================\n"
+        "SliceMode                     : 0\n"
+        "SliceArgument                 : 1500\n"
+        "LFCrossSliceBoundaryFlag      : 1\n"
+        "#============ PCM ================\n"
+        "PCMEnabledFlag                : 0\n"
+        "#============ Tiles ================\n"
+        "TileUniformSpacing            : 0\n"
+        "NumTileColumnsMinus1          : 0\n"
+        "NumTileRowsMinus1             : 0\n"
+        "LFCrossTileBoundaryFlag       : 1\n"
+        "#============ WaveFront ================\n"
+        "WaveFrontSynchro              : 0\n"
+        "#=========== Quantization Matrix =================\n"
+        "ScalingList                   : 0\n"
+        "#============ Lossless ================\n"
+        "TransquantBypassEnable        : 0\n"
+        "CUTransquantBypassFlagForce   : 0\n"
+        "### DO NOT ADD ANYTHING BELOW THIS LINE ###\n"
+        "### DO NOT DELETE THE EMPTY LINE BELOW ###\n"
+    )
+    return cfg_path
 
 
 if __name__ == "__main__":

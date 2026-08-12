@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from backend.base import CodecBackend
+from backend.hm_paths import get_encoder_path, get_hm_environment
 from backend.trace_reader import TraceReader
 import paths
 
@@ -27,7 +28,7 @@ class HMEncoderBackend:
         self._hm_exe = (
             Path(hm_executable)
             if hm_executable
-            else paths.BUILD_DIR / "hm" / "TAppEncoder" / "TAppEncoder.exe"
+            else get_encoder_path()
         )
         self._bitstream_path: Path | None = None
         self._trace_path: Path | None = None
@@ -67,6 +68,9 @@ class HMEncoderBackend:
                 f"cmake --build build/hm"
             )
 
+        import os
+        env = get_hm_environment()
+
         cmd = [
             str(self._hm_exe),
             "-c", str(config_file),
@@ -81,6 +85,7 @@ class HMEncoderBackend:
             cwd=str(paths.PROJECT_ROOT),
             check=True,
             capture_output=True,
+            env=env,
         )
 
         return output_bitstream

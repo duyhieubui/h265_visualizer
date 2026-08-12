@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 
 from backend.base import CodecBackend
+from backend.hm_paths import get_decoder_path, get_hm_environment
 from backend.trace_reader import TraceReader
 from backend.hm_trace import trace_dict_to_picture
 from model.data_source import DataSource
@@ -30,7 +31,7 @@ class HMDecoderBackend(CodecBackend):
         self._hm_exe = (
             Path(hm_executable)
             if hm_executable
-            else paths.BUILD_DIR / "hm" / "TAppDecoder" / "TAppDecoder.exe"
+            else get_decoder_path()
         )
         self._bitstream_path: Path | None = None
         self._yuv_path: Path | None = None
@@ -73,6 +74,9 @@ class HMDecoderBackend(CodecBackend):
                 f"cmake --build build/hm"
             )
 
+        import os
+        env = get_hm_environment()
+
         cmd = [
             str(self._hm_exe),
             "-b", str(self._bitstream_path),
@@ -84,6 +88,7 @@ class HMDecoderBackend(CodecBackend):
             cwd=str(paths.PROJECT_ROOT),
             check=True,
             capture_output=True,
+            env=env,
         )
 
     def _infer_dimensions(self) -> None:
