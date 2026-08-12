@@ -350,6 +350,21 @@ class MainWindow(QMainWindow):
             f"Selected {btype} at ({bx}, {by}) size {bw}x{bh}"
         )
 
+        self._show_block_in_inspector(block)
+        self._select_tree_item_for_block(bx, by)
+
+    def _show_block_in_inspector(self, block) -> None:
+        """Update all inspector panels for the selected block.
+
+        Always updates prediction and transform panels — when a PU is
+        selected, the first TU from the same CU is shown; when a TU is
+        selected, the first PU from the same CU is shown.
+        """
+        bx = getattr(block, "x", 0)
+        by = getattr(block, "y", 0)
+        bw = getattr(block, "width", 0)
+        bh = getattr(block, "height", 0)
+
         if isinstance(block, CTU):
             self.syntax_panel.show_ctu(block)
             self.prediction_panel.show_empty()
@@ -360,18 +375,8 @@ class MainWindow(QMainWindow):
             self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, CU):
             self.syntax_panel.show_cu(block)
-            if block.pus:
-                self.prediction_panel.show_pu(block.pus[0])
-                self.reference_panel.show_pu(block.pus[0])
-            else:
-                self.prediction_panel.show_empty()
-                self.reference_panel.show_empty()
-            if block.tus:
-                self.transform_panel.show_tu(block.tus[0])
-                self.coefficient_panel.show_tu(block.tus[0])
-            else:
-                self.transform_panel.show_empty()
-                self.coefficient_panel.show_empty()
+            self._show_prediction_for_cu(block)
+            self._show_transform_for_cu(block)
             if block.mode_candidates:
                 self.search_panel.show_candidates(block.mode_candidates)
             else:
@@ -381,16 +386,67 @@ class MainWindow(QMainWindow):
             self.syntax_panel.show_pu(block)
             self.prediction_panel.show_pu(block)
             self.reference_panel.show_pu(block)
+            cu = self._find_parent_cu(block)
+            if cu is not None:
+                self._show_transform_for_cu(cu)
+            else:
+                self.transform_panel.show_empty()
+                self.coefficient_panel.show_empty()
             self.search_panel.show_empty()
             self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, TU):
             self.syntax_panel.show_tu(block)
             self.transform_panel.show_tu(block)
             self.coefficient_panel.show_tu(block)
-            self.search_panel.show_empty()
+            cu = self._find_parent_cu(block)
+            if cu is not None:
+                self._show_prediction_for_cu(cu)
+                if cu.mode_candidates:
+                    self.search_panel.show_candidates(cu.mode_candidates)
+                else:
+                    self.search_panel.show_empty()
+            else:
+                self.prediction_panel.show_empty()
+                self.reference_panel.show_empty()
+                self.search_panel.show_empty()
             self.reconstruction_panel.show_block(bx, by, bw, bh)
 
-        self._select_tree_item_for_block(bx, by)
+    def _show_prediction_for_cu(self, cu: CU) -> None:
+        if cu.pus:
+            self.prediction_panel.show_pu(cu.pus[0])
+            self.reference_panel.show_pu(cu.pus[0])
+        else:
+            self.prediction_panel.show_empty()
+            self.reference_panel.show_empty()
+
+    def _show_transform_for_cu(self, cu: CU) -> None:
+        if cu.tus:
+            self.transform_panel.show_tu(cu.tus[0])
+            self.coefficient_panel.show_tu(cu.tus[0])
+        else:
+            self.transform_panel.show_empty()
+            self.coefficient_panel.show_empty()
+
+    def _find_parent_cu(self, block) -> CU | None:
+        """Find the CU that contains the given PU or TU."""
+        if self._picture is None:
+            return None
+        bx, by = block.x, block.y
+        for ctu in self._picture.ctus:
+            if not (ctu.x <= bx < ctu.x + ctu.width and ctu.y <= by < ctu.y + ctu.height):
+                continue
+            return self._find_cu_containing(ctu.cus, bx, by)
+        return None
+
+    def _find_cu_containing(self, cus: list[CU], x: int, y: int) -> CU | None:
+        for cu in cus:
+            if not (cu.x <= x < cu.x + cu.width and cu.y <= y < cu.y + cu.height):
+                continue
+            child = self._find_cu_containing(cu.children, x, y)
+            if child is not None:
+                return child
+            return cu
+        return None
 
     def _select_tree_item_for_block(self, x: int, y: int) -> None:
         """Find and select the NAL tree item corresponding to a block position."""
@@ -476,7 +532,8 @@ class MainWindow(QMainWindow):
         self.frame_view.highlight_block(x, y, w, h)
         self.frame_view.ensure_block_visible(x, y, w, h)
 
-        block = self._picture.find_block(x + w // 2, y + h // 2, level="AUTO")
+        level = block_type.upper()
+        block = self._picture.find_block(x + w // 2, y + h // 2, level=level)
         if block is not None:
             bx = getattr(block, "x", x)
             by = getattr(block, "y", y)
@@ -486,46 +543,7 @@ class MainWindow(QMainWindow):
             self.status.showMessage(
                 f"Selected {btype} at ({bx}, {by}) size {bw}x{bh}"
             )
-
-            if isinstance(block, CTU):
-                self.syntax_panel.show_ctu(block)
-                self.prediction_panel.show_empty()
-                self.transform_panel.show_empty()
-                self.coefficient_panel.show_empty()
-                self.reference_panel.show_empty()
-                self.search_panel.show_empty()
-                self.reconstruction_panel.show_block(bx, by, bw, bh)
-            elif isinstance(block, CU):
-                self.syntax_panel.show_cu(block)
-                if block.pus:
-                    self.prediction_panel.show_pu(block.pus[0])
-                    self.reference_panel.show_pu(block.pus[0])
-                else:
-                    self.prediction_panel.show_empty()
-                    self.reference_panel.show_empty()
-                if block.tus:
-                    self.transform_panel.show_tu(block.tus[0])
-                    self.coefficient_panel.show_tu(block.tus[0])
-                else:
-                    self.transform_panel.show_empty()
-                    self.coefficient_panel.show_empty()
-                if block.mode_candidates:
-                    self.search_panel.show_candidates(block.mode_candidates)
-                else:
-                    self.search_panel.show_empty()
-                self.reconstruction_panel.show_block(bx, by, bw, bh)
-            elif isinstance(block, PU):
-                self.syntax_panel.show_pu(block)
-                self.prediction_panel.show_pu(block)
-                self.reference_panel.show_pu(block)
-                self.search_panel.show_empty()
-                self.reconstruction_panel.show_block(bx, by, bw, bh)
-            elif isinstance(block, TU):
-                self.syntax_panel.show_tu(block)
-                self.transform_panel.show_tu(block)
-                self.coefficient_panel.show_tu(block)
-                self.search_panel.show_empty()
-                self.reconstruction_panel.show_block(bx, by, bw, bh)
+            self._show_block_in_inspector(block)
 
     def _on_frame_changed(self, index: int) -> None:
         if self._backend is None:
