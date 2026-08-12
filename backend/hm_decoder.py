@@ -15,7 +15,9 @@ import shutil
 from pathlib import Path
 
 from backend.base import CodecBackend
+from backend.bitstream_parser import extract_nal_units
 from backend.hm_paths import get_decoder_path, get_hm_environment
+from backend.param_set_parser import parse_sps
 from backend.trace_reader import TraceReader
 from backend.hm_trace import trace_dict_to_picture
 from model.data_source import DataSource
@@ -92,13 +94,27 @@ class HMDecoderBackend(CodecBackend):
         )
 
     def _infer_dimensions(self) -> None:
-        """Try to infer width/height from the bitstream's SPS.
+        """Infer width/height/bit_depth from the bitstream's SPS.
 
-        For now, this is a placeholder — real SPS parsing would fill these.
-        When no trace is available, the user must specify dimensions manually.
+        Parses the first SPS NAL unit (type 33) found in the Annex B
+        bitstream to extract pic_width, pic_height, and bit_depth.
         """
         self._width = 0
         self._height = 0
+        self._bit_depth = 8
+
+        if self._bitstream_path is None or not self._bitstream_path.exists():
+            return
+
+        data = self._bitstream_path.read_bytes()
+        nals = extract_nal_units(data)
+        for nal in nals:
+            if nal.nal_type == 33:  # SPS_NUT
+                sps = parse_sps(nal.payload)
+                self._width = sps.pic_width_in_luma_samples
+                self._height = sps.pic_height_in_luma_samples
+                self._bit_depth = sps.bit_depth_luma
+                break
 
     def _compute_frame_count_from_yuv(self) -> None:
         if self._width == 0 or self._height == 0:
