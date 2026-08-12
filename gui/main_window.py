@@ -410,6 +410,7 @@ class MainWindow(QMainWindow):
                         and frame_idx != self.navigator.current_frame
                     ):
                         self.navigator.set_current_frame(frame_idx)
+                        self._on_frame_changed(frame_idx)
                 except ValueError:
                     pass
 

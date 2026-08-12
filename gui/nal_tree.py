@@ -13,7 +13,9 @@ class NalTreeModel(QStandardItemModel):
     """Tree model for displaying NAL units grouped by type.
 
     When a Picture is set, VCL NAL entries show the coding hierarchy:
-    Slice → CTU → CU → PU/TU (spec §6).
+    Slice -> CTU -> CU -> PU/TU (spec section 6).
+
+    VPS/SPS/PPS NAL entries show parsed syntax fields as children.
     """
 
     def __init__(self, parent=None) -> None:
@@ -73,10 +75,77 @@ class NalTreeModel(QStandardItemModel):
 
                 group_item.appendRow([name_item, type_col, off_col, size_col])
 
+                if nal.nal_type == 32:
+                    self._add_vps_syntax(name_item, nal)
+                elif nal.nal_type == 33:
+                    self._add_sps_syntax(name_item, nal)
+                elif nal.nal_type == 34:
+                    self._add_pps_syntax(name_item, nal)
+
                 if is_vcl(nal.nal_type) and self._picture is not None:
                     if vcl_index == self._current_frame:
                         self._add_coding_tree(name_item, vcl_index)
                     vcl_index += 1
+
+    def _add_vps_syntax(self, parent_item: QStandardItem, nal: NalUnit) -> None:
+        try:
+            from backend.param_set_parser import parse_vps
+            vps = parse_vps(nal.payload)
+        except Exception:
+            return
+        self._add_field(parent_item, "vps_id", str(vps.vps_id))
+        self._add_field(parent_item, "vps_max_layers", str(vps.vps_max_layers))
+        self._add_field(parent_item, "vps_max_sub_layers", str(vps.vps_max_sub_layers))
+        self._add_field(parent_item, "temporal_id_nesting", str(vps.vps_temporal_id_nesting_flag))
+        ptl = vps.profile_tier_level
+        self._add_field(parent_item, "profile_idc", str(ptl.profile_idc))
+        self._add_field(parent_item, "level_idc", str(ptl.level_idc))
+        self._add_field(parent_item, "vps_max_layer_id", str(vps.vps_max_layer_id))
+        self._add_field(parent_item, "vps_num_layer_sets", str(vps.vps_num_layer_sets))
+
+    def _add_sps_syntax(self, parent_item: QStandardItem, nal: NalUnit) -> None:
+        try:
+            from backend.param_set_parser import parse_sps
+            sps = parse_sps(nal.payload)
+        except Exception:
+            return
+        self._add_field(parent_item, "sps_id", str(sps.sps_id))
+        self._add_field(parent_item, "vps_id", str(sps.vps_id))
+        self._add_field(parent_item, "chroma_format_idc", str(sps.chroma_format_idc))
+        self._add_field(parent_item, "pic_width", str(sps.pic_width_in_luma_samples))
+        self._add_field(parent_item, "pic_height", str(sps.pic_height_in_luma_samples))
+        self._add_field(parent_item, "conformance_window", str(sps.conformance_window_flag))
+        self._add_field(parent_item, "bit_depth_luma", str(sps.bit_depth_luma))
+        self._add_field(parent_item, "bit_depth_chroma", str(sps.bit_depth_chroma))
+        self._add_field(parent_item, "log2_max_poc_lsb_minus4", str(sps.log2_max_pic_order_cnt_lsb_minus4))
+        self._add_field(parent_item, "min_cb_log2_size_minus3", str(sps.log2_min_luma_coding_block_size_minus3))
+        self._add_field(parent_item, "log2_diff_max_min_cb", str(sps.log2_diff_max_min_luma_coding_block_size))
+        self._add_field(parent_item, "ctu_size", str(sps.ctu_size))
+        self._add_field(parent_item, "num_short_term_ref_pic_sets", str(sps.num_short_term_ref_pic_sets))
+
+    def _add_pps_syntax(self, parent_item: QStandardItem, nal: NalUnit) -> None:
+        try:
+            from backend.param_set_parser import parse_pps
+            pps = parse_pps(nal.payload)
+        except Exception:
+            return
+        self._add_field(parent_item, "pps_id", str(pps.pps_id))
+        self._add_field(parent_item, "sps_id", str(pps.sps_id))
+        self._add_field(parent_item, "dependent_slice_segments", str(pps.dependent_slice_segments_enabled_flag))
+        self._add_field(parent_item, "output_flag_present", str(pps.output_flag_present_flag))
+        self._add_field(parent_item, "sign_data_hiding", str(pps.sign_data_hiding_enabled_flag))
+        self._add_field(parent_item, "cabac_init_present", str(pps.cabac_init_present_flag))
+        self._add_field(parent_item, "num_ref_idx_l0_default", str(pps.num_ref_idx_l0_default_active_minus1 + 1))
+        self._add_field(parent_item, "num_ref_idx_l1_default", str(pps.num_ref_idx_l1_default_active_minus1 + 1))
+        self._add_field(parent_item, "init_qp", str(pps.init_qp_minus26 + 26))
+        self._add_field(parent_item, "constrained_intra_pred", str(pps.constrained_intra_pred_flag))
+        self._add_field(parent_item, "transform_skip_enabled", str(pps.transform_skip_enabled_flag))
+        self._add_field(parent_item, "cu_qp_delta_enabled", str(pps.cu_qp_delta_enabled_flag))
+
+    def _add_field(self, parent_item: QStandardItem, name: str, value: str) -> None:
+        field_item = QStandardItem(f"{name}: {value}")
+        field_item.setEditable(False)
+        parent_item.appendRow([field_item, _blank(), _blank(), _blank()])
 
     def _add_coding_tree(self, parent_item: QStandardItem, frame_index: int) -> None:
         """Add CTU/CU/PU/TU hierarchy under a VCL NAL item."""
