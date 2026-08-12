@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from backend.bitstream_parser import parse_bitstream
 from backend.dummy_hierarchy import generate_dummy_picture
+from backend.hm_decoder import HMDecoderBackend
 from gui.coefficient_view import CoefficientPanel
 from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
@@ -45,6 +46,7 @@ class MainWindow(QMainWindow):
         self._trace_path: Path | None = None
         self._bitstream: Bitstream | None = None
         self._picture: Picture | None = None
+        self._backend: HMDecoderBackend | None = None
         self._overlay_mode = OverlayMode.NONE
         self._show_mv = False
 
@@ -259,7 +261,17 @@ class MainWindow(QMainWindow):
             )
 
     def _on_frame_changed(self, index: int) -> None:
-        self.status.showMessage(f"Frame {index}")
+        if self._backend is None:
+            self.status.showMessage(f"Frame {index}")
+            return
+        try:
+            pic = self._backend.load_picture(index)
+            self._load_picture(pic)
+            self.status.showMessage(
+                f"Frame {index} (POC={pic.poc}, {pic.slice_type})"
+            )
+        except Exception as e:
+            self.status.showMessage(f"Error loading frame {index}: {e}")
 
     # ------------------------------------------------------------------ #
     # Picture loading
@@ -304,8 +316,12 @@ class MainWindow(QMainWindow):
             "HM Trace (*.hmtrace);;All Files (*)",
         )
         if path:
-            self._trace_path = Path(path)
-            self._update_status()
+            trace_path = Path(path)
+            if self._bitstream_path is not None:
+                self._load_bitstream(self._bitstream_path, trace_path)
+            else:
+                self._trace_path = trace_path
+                self._update_status()
 
     def _on_open_both(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -324,17 +340,61 @@ class MainWindow(QMainWindow):
             "HM Trace (*.hmtrace);;All Files (*)",
         )
         if tpath:
-            self._trace_path = Path(tpath)
-        self._load_bitstream(Path(path))
+            self._load_bitstream(Path(path), Path(tpath))
+        else:
+            self._load_bitstream(Path(path))
 
-    def _load_bitstream(self, path: Path) -> None:
+    def _load_bitstream(
+        self, path: Path, trace_path: Path | None = None
+    ) -> None:
         self._bitstream_path = path
+        if trace_path is not None:
+            self._trace_path = trace_path
+
+        # Parse NAL units for the tree (always works, no decoder needed)
         self._bitstream = parse_bitstream(path)
         self.nal_tree_model.set_bitstream(self._bitstream)
         self.nal_tree.expandAll()
+
+        # Close any previous backend
+        if self._backend is not None:
+            self._backend.close()
+            self._backend = None
+
+        # Try to decode with HM
+        try:
+            self._backend = HMDecoderBackend()
+            self._backend.open(path, trace_path=trace_path)
+            count = self._backend.picture_count()
+            self.navigator.set_frame_count(count)
+            if count > 0:
+                self.navigator.set_current_frame(0)
+                self._on_frame_changed(0)
+        except FileNotFoundError:
+            # HM decoder not built — NAL tree still works
+            self._backend = None
+            self.navigator.set_frame_count(0)
+            self.status.showMessage(
+                f"BS: {path.name} — HM decoder not available, "
+                f"showing NAL tree only"
+            )
+            return
+        except Exception:
+            # Decode failed and no trace — NAL tree still works
+            self._backend = None
+            self.navigator.set_frame_count(0)
+            self.status.showMessage(
+                f"BS: {path.name} — decode failed, "
+                f"showing NAL tree only"
+            )
+            return
+
         self._update_status()
 
     def _on_close_files(self) -> None:
+        if self._backend is not None:
+            self._backend.close()
+            self._backend = None
         self._bitstream_path = None
         self._trace_path = None
         self._bitstream = None

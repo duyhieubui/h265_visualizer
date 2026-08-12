@@ -20,6 +20,7 @@ from backend.hm_paths import get_decoder_path, get_hm_environment
 from backend.param_set_parser import parse_sps
 from backend.trace_reader import TraceReader
 from backend.hm_trace import trace_dict_to_picture
+from model.ctu import CTU
 from model.data_source import DataSource
 from model.picture import Picture
 from rendering.yuv_renderer import read_yuv_frame
@@ -42,15 +43,26 @@ class HMDecoderBackend(CodecBackend):
         self._width = 0
         self._height = 0
         self._bit_depth = 8
+        self._ctu_size = 64
         self._yuv_data: bytes | None = None
         self._picture_count = 0
 
-    def open(self, path: str | Path) -> None:
+    def open(
+        self, path: str | Path, trace_path: str | Path | None = None
+    ) -> None:
         self._bitstream_path = Path(path)
         self._yuv_path = paths.OUTPUT_DIR / f"{self._bitstream_path.stem}_dec.yuv"
-        self._trace_path = paths.TRACE_DIR / f"{self._bitstream_path.stem}.hmtrace"
+        if trace_path is not None:
+            self._trace_path = Path(trace_path)
+        else:
+            self._trace_path = paths.TRACE_DIR / f"{self._bitstream_path.stem}.hmtrace"
 
-        self._run_decoder()
+        # Try to decode; if it fails but a trace exists, load trace-only
+        decode_ok = True
+        try:
+            self._run_decoder()
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            decode_ok = False
 
         if self._trace_path.exists():
             self._trace_reader = TraceReader(self._trace_path)
@@ -60,12 +72,20 @@ class HMDecoderBackend(CodecBackend):
             self._width = hdr.width
             self._height = hdr.height
             self._bit_depth = hdr.bit_depth
-        else:
+        elif decode_ok:
             self._trace_reader = None
             self._infer_dimensions()
+        else:
+            # Decode failed and no trace — nothing we can do
+            self._trace_reader = None
+            raise
 
-        self._yuv_data = self._yuv_path.read_bytes()
-        if self._trace_reader is None:
+        if decode_ok and self._yuv_path.exists():
+            self._yuv_data = self._yuv_path.read_bytes()
+        else:
+            self._yuv_data = None
+
+        if self._trace_reader is None and self._yuv_data is not None:
             self._compute_frame_count_from_yuv()
 
     def _run_decoder(self) -> None:
@@ -94,14 +114,15 @@ class HMDecoderBackend(CodecBackend):
         )
 
     def _infer_dimensions(self) -> None:
-        """Infer width/height/bit_depth from the bitstream's SPS.
+        """Infer width/height/bit_depth/ctu_size from the bitstream's SPS.
 
         Parses the first SPS NAL unit (type 33) found in the Annex B
-        bitstream to extract pic_width, pic_height, and bit_depth.
+        bitstream to extract pic_width, pic_height, bit_depth, and ctu_size.
         """
         self._width = 0
         self._height = 0
         self._bit_depth = 8
+        self._ctu_size = 64
 
         if self._bitstream_path is None or not self._bitstream_path.exists():
             return
@@ -114,6 +135,7 @@ class HMDecoderBackend(CodecBackend):
                 self._width = sps.pic_width_in_luma_samples
                 self._height = sps.pic_height_in_luma_samples
                 self._bit_depth = sps.bit_depth_luma
+                self._ctu_size = sps.ctu_size
                 break
 
     def _compute_frame_count_from_yuv(self) -> None:
@@ -153,6 +175,8 @@ class HMDecoderBackend(CodecBackend):
         if result is None:
             raise IndexError(f"Picture {index} out of range")
         y, cb, cr = result
+        ctu_size = self._ctu_size if self._ctu_size > 0 else 64
+        ctus = _make_ctu_grid(self._width, self._height, ctu_size)
         return Picture(
             poc=index,
             temporal_id=0,
@@ -163,6 +187,7 @@ class HMDecoderBackend(CodecBackend):
             reconstructed_y=y,
             reconstructed_cb=cb,
             reconstructed_cr=cr,
+            ctus=ctus,
             source=DataSource.BITSTREAM,
         )
 
@@ -196,3 +221,20 @@ class HMDecoderBackend(CodecBackend):
             for chunk in iter(lambda: f.read(65536), b""):
                 h.update(chunk)
         return h.hexdigest()
+
+
+def _make_ctu_grid(width: int, height: int, ctu_size: int) -> list[CTU]:
+    """Create a grid of empty CTUs covering the picture.
+
+    Used in bitstream-only mode (no trace) so the CTU overlay can render.
+    Each CTU has position and size but no CU/PU/TU children.
+    """
+    ctus: list[CTU] = []
+    addr = 0
+    for y in range(0, height, ctu_size):
+        for x in range(0, width, ctu_size):
+            w = min(ctu_size, width - x)
+            h = min(ctu_size, height - y)
+            ctus.append(CTU(address=addr, x=x, y=y, width=w, height=h))
+            addr += 1
+    return ctus

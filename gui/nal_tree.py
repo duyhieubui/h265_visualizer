@@ -43,7 +43,7 @@ class NalTreeModel(QStandardItemModel):
             off_item.setEditable(False)
             size_item = QStandardItem("")
             size_item.setEditable(False)
-            self.appendRow(group_item, type_item, off_item, size_item)
+            self.appendRow([group_item, type_item, off_item, size_item])
 
             for idx, nal in enumerate(nals):
                 name_item = QStandardItem(f"{nal.nal_type_name} #{idx}")
@@ -57,7 +57,7 @@ class NalTreeModel(QStandardItemModel):
                 size_col = QStandardItem(str(nal.size))
                 size_col.setEditable(False)
 
-                group_item.appendRow(name_item, type_col, off_col, size_col)
+                group_item.appendRow([name_item, type_col, off_col, size_col])
 
     @staticmethod
     def _group_name(nal: NalUnit) -> str:
