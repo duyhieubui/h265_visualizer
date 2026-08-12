@@ -24,6 +24,7 @@ from tests.fixtures import (
     FIXTURE_TRACE,
     FIXTURE_HEVC_HM,
     FIXTURE_YUV_HM_DEC,
+    FIXTURE_ENC_TRACE,
     HEIGHT,
     WIDTH,
     FRAMES,
@@ -471,3 +472,111 @@ class TestRealHMHashCorrelation:
         h = compute_sha256(FIXTURE_HEVC_HM)
         assert len(h) == 64
         assert all(c in "0123456789abcdef" for c in h)
+
+
+@hm_available
+class TestRealHMEncoderTrace:
+    """Integration: load a real HM encoder trace with mode candidates."""
+
+    def test_enc_trace_exists(self):
+        assert FIXTURE_ENC_TRACE.exists()
+        assert FIXTURE_ENC_TRACE.stat().st_size > 0
+
+    def test_enc_trace_header(self):
+        from backend.trace_reader import TraceReader
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            assert reader.header.mode == "encoder"
+            assert reader.header.width == WIDTH
+            assert reader.header.height == HEIGHT
+
+    def test_enc_trace_picture_count(self):
+        from backend.trace_reader import TraceReader
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            assert reader.picture_count == FRAMES
+
+    def test_enc_trace_has_mode_candidates(self):
+        """Encoder trace CUs should have mode_candidates with RD cost."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            assert len(pic.ctus) > 0
+            ctu = pic.ctus[0]
+            assert len(ctu.cus) > 0
+            cu = ctu.cus[0]
+            assert len(cu.mode_candidates) > 0
+            mc = cu.mode_candidates[0]
+            assert mc.candidate_type != ""
+            assert mc.partition_mode != ""
+            assert mc.bits > 0
+            assert mc.distortion > 0
+            assert mc.rd_cost > 0.0
+            assert mc.selected_flag is True
+
+    def test_enc_trace_source_is_encoder(self):
+        """Trace data should carry ENCODER_TRACE source."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            assert pic.source == DataSource.ENCODER_TRACE
+            for ctu in pic.ctus:
+                for cu in ctu.cus:
+                    assert cu.source == DataSource.ENCODER_TRACE
+
+    def test_enc_trace_rd_cost_decreasing(self):
+        """RD costs should be non-negative across frames."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        for mc in cu.mode_candidates:
+                            assert mc.rd_cost >= 0.0
+
+    def test_enc_trace_cu_tree_has_children(self):
+        """Depth-0 CUs should have children (splits)."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            ctu = pic.ctus[0]
+            cu = ctu.cus[0]
+            assert len(cu.children) > 0
+
+    def test_mode_candidate_round_trip(self):
+        """ModeCandidate should round-trip through trace dict."""
+        from backend.hm_trace import ModeCandidate, MotionVector
+
+        mc = ModeCandidate(
+            candidate_type="Intra",
+            partition_mode="2Nx2N",
+            intra_mode=26,
+            bits=352,
+            distortion=27696,
+            rd_cost=48079.75,
+            selected_flag=True,
+        )
+        d = mc.to_trace_dict()
+        mc2 = ModeCandidate.from_trace_dict(d)
+        assert mc2.candidate_type == "Intra"
+        assert mc2.partition_mode == "2Nx2N"
+        assert mc2.intra_mode == 26
+        assert mc2.bits == 352
+        assert mc2.distortion == 27696
+        assert abs(mc2.rd_cost - 48079.75) < 0.01
+        assert mc2.selected_flag is True

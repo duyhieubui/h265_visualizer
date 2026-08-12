@@ -76,8 +76,7 @@ class HMEncoderBackend:
             "-c", str(config_file),
             "-i", str(input_yuv),
             "-b", str(output_bitstream),
-            "--TraceFile", str(output_trace),
-            "--TraceEnabled", "1",
+            "--TraceOutput=" + str(output_trace),
         ]
 
         subprocess.run(

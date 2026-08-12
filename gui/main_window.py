@@ -225,6 +225,7 @@ class MainWindow(QMainWindow):
             self.transform_panel.show_empty()
             self.coefficient_panel.show_empty()
             self.reference_panel.show_empty()
+            self.search_panel.show_empty()
         elif isinstance(block, CU):
             self.syntax_panel.show_cu(block)
             if block.pus:
@@ -239,14 +240,20 @@ class MainWindow(QMainWindow):
             else:
                 self.transform_panel.show_empty()
                 self.coefficient_panel.show_empty()
+            if block.mode_candidates:
+                self.search_panel.show_candidates(block.mode_candidates)
+            else:
+                self.search_panel.show_empty()
         elif isinstance(block, PU):
             self.syntax_panel.show_pu(block)
             self.prediction_panel.show_pu(block)
             self.reference_panel.show_pu(block)
+            self.search_panel.show_empty()
         elif isinstance(block, TU):
             self.syntax_panel.show_tu(block)
             self.transform_panel.show_tu(block)
             self.coefficient_panel.show_tu(block)
+            self.search_panel.show_empty()
 
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()
@@ -405,6 +412,7 @@ class MainWindow(QMainWindow):
         )
         self.navigator.set_frame_count(0)
         self.syntax_panel.show_empty()
+        self.search_panel.show_empty()
         self._update_status()
 
     def _update_status(self) -> None:

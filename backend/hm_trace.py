@@ -83,6 +83,9 @@ def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
         "pus": [pu_to_trace_dict(pu) for pu in cu.pus],
         "tus": [tu_to_trace_dict(tu) for tu in cu.tus],
         "children": [cu_to_trace_dict(child) for child in cu.children],
+        "mode_candidates": [
+            mc.to_trace_dict() for mc in cu.mode_candidates
+        ],
     }
     return d
 
@@ -163,6 +166,7 @@ def picture_to_trace_dict(picture: Picture) -> dict[str, Any]:
 
 
 def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CU:
+    from backend.hm_trace import ModeCandidate
     return CU(
         x=d["x"],
         y=d["y"],
@@ -176,6 +180,10 @@ def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
         pus=[trace_dict_to_pu(p, source) for p in d.get("pus", [])],
         tus=[trace_dict_to_tu(t, source) for t in d.get("tus", [])],
         children=[trace_dict_to_cu(c, source) for c in d.get("children", [])],
+        mode_candidates=[
+            ModeCandidate.from_trace_dict(mc)
+            for mc in d.get("mode_candidates", [])
+        ],
         source=source,
     )
 

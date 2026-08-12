@@ -179,7 +179,12 @@ class HMDecoderBackend(CodecBackend):
 
     def _load_picture_from_trace(self, index: int) -> Picture:
         raw = self._trace_reader.load_picture(index)
-        pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+        source = (
+            DataSource.ENCODER_TRACE
+            if self._trace_reader.header.mode == "encoder"
+            else DataSource.DECODER_TRACE
+        )
+        pic = trace_dict_to_picture(raw, source)
         if pic.reconstructed_y is None and self._yuv_data is not None:
             self._attach_yuv(pic, index)
         return pic

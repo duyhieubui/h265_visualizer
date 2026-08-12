@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from model.pu import PU
 from model.tu import TU
 from model.data_source import DataSource
+
+if TYPE_CHECKING:
+    from backend.hm_trace import ModeCandidate
 
 
 @dataclass
@@ -25,5 +29,7 @@ class CU:
     tus: list[TU] = field(default_factory=list)
 
     children: list["CU"] = field(default_factory=list)
+
+    mode_candidates: list["ModeCandidate"] = field(default_factory=list)
 
     source: DataSource = DataSource.BITSTREAM

@@ -84,11 +84,6 @@ class SearchPanel(QWidget):
         )
         self._table.setRowCount(0)
 
-    @staticmethod
-    def _set_cell(row: int, col: int, text: str) -> None:
-        from PyQt6.QtWidgets import QTableWidget, QTableWidgetItem
-        pass
-
     def _set_cell(self, row: int, col: int, text: str) -> None:
         item = QTableWidgetItem(text)
         item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)

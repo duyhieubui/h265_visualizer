@@ -26,6 +26,7 @@ FIXTURE_TRACE = FIXTURE_DIR / "test_64x64_5frames.hmtrace"
 FIXTURE_HEVC_HM = FIXTURE_DIR / "test_64x64_5frames_hevc.hevc"
 FIXTURE_YUV_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.yuv"
 FIXTURE_ENC_CFG = FIXTURE_DIR / "encoder_test.cfg"
+FIXTURE_ENC_TRACE = FIXTURE_DIR / "test_64x64_5frames_enc.hmtrace"
 
 WIDTH = 64
 HEIGHT = 64
@@ -129,6 +130,8 @@ def generate_all() -> dict[str, Path]:
     paths_dict = {"yuv": yuv, "hevc": hevc, "trace": trace}
     if hm is not None:
         paths_dict["hevc_hm"] = hm
+        if FIXTURE_ENC_TRACE.exists():
+            paths_dict["enc_trace"] = FIXTURE_ENC_TRACE
     return paths_dict
 
 
@@ -166,6 +169,7 @@ def generate_hm_bitstream() -> Path | None:
                 "-o", str(FIXTURE_DIR / "test_64x64_5frames_recon.yuv"),
                 "--SourceWidth=64", "--SourceHeight=64",
                 "--FramesToBeEncoded=5", "--FrameRate=25",
+                f"--TraceOutput={FIXTURE_ENC_TRACE}",
             ],
             cwd=str(paths.PROJECT_ROOT),
             check=True,
