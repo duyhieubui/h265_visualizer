@@ -297,22 +297,20 @@ class MainWindow(QMainWindow):
         by default; everything else is collapsed.
         """
         def _apply() -> None:
-            self.nal_tree.header().setSectionResizeMode(
-                0, QHeaderView.ResizeMode.ResizeToContents
-            )
-            self.nal_tree.header().setSectionResizeMode(
-                1, QHeaderView.ResizeMode.ResizeToContents
-            )
-            self.nal_tree.header().setSectionResizeMode(
-                2, QHeaderView.ResizeMode.ResizeToContents
-            )
-            self.nal_tree.header().setSectionResizeMode(
-                3, QHeaderView.ResizeMode.ResizeToContents
-            )
+            hdr = self.nal_tree.header()
             for col in range(4):
-                self.nal_tree.header().setSectionResizeMode(
+                hdr.setSectionResizeMode(
+                    col, QHeaderView.ResizeMode.ResizeToContents
+                )
+            self.nal_tree.expandAll()
+            from PyQt6.QtWidgets import QApplication
+            QApplication.processEvents()
+            widths = [hdr.sectionSize(col) for col in range(4)]
+            for col in range(4):
+                hdr.setSectionResizeMode(
                     col, QHeaderView.ResizeMode.Interactive
                 )
+                hdr.resizeSection(col, widths[col])
             self.nal_tree.collapseAll()
             root = self.nal_tree_model.invisibleRootItem()
             for i in range(root.rowCount()):
