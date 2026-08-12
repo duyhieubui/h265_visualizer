@@ -149,22 +149,10 @@ class MainWindow(QMainWindow):
         self.nal_tree.setUniformRowHeights(True)
         self.nal_tree.setIndentation(16)
         self.nal_tree.header().setStretchLastSection(False)
-        self.nal_tree.header().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Interactive
-        )
-        self.nal_tree.header().setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Interactive
-        )
-        self.nal_tree.header().setSectionResizeMode(
-            2, QHeaderView.ResizeMode.Interactive
-        )
-        self.nal_tree.header().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.Interactive
-        )
-        self.nal_tree.header().resizeSection(0, 240)
-        self.nal_tree.header().resizeSection(1, 50)
-        self.nal_tree.header().resizeSection(2, 80)
-        self.nal_tree.header().resizeSection(3, 50)
+        for col in range(4):
+            self.nal_tree.header().setSectionResizeMode(
+                col, QHeaderView.ResizeMode.Interactive
+            )
         self.nal_tree.selectionModel().selectionChanged.connect(
             self._on_nal_selection_changed
         )
@@ -302,12 +290,36 @@ class MainWindow(QMainWindow):
     # Overlay / view controls
     # ------------------------------------------------------------------ #
     def _expand_tree(self) -> None:
-        """Expand all NAL tree items after the model has settled.
+        """Auto-size columns to fit content, then collapse all items.
 
         Deferred to the next event-loop iteration so the QTreeView has
-        processed the model reset before expanding.
+        processed the model reset. Only top-level group rows are expanded
+        by default; everything else is collapsed.
         """
-        QTimer.singleShot(0, self.nal_tree.expandAll)
+        def _apply() -> None:
+            self.nal_tree.header().setSectionResizeMode(
+                0, QHeaderView.ResizeMode.ResizeToContents
+            )
+            self.nal_tree.header().setSectionResizeMode(
+                1, QHeaderView.ResizeMode.ResizeToContents
+            )
+            self.nal_tree.header().setSectionResizeMode(
+                2, QHeaderView.ResizeMode.ResizeToContents
+            )
+            self.nal_tree.header().setSectionResizeMode(
+                3, QHeaderView.ResizeMode.ResizeToContents
+            )
+            for col in range(4):
+                self.nal_tree.header().setSectionResizeMode(
+                    col, QHeaderView.ResizeMode.Interactive
+                )
+            self.nal_tree.collapseAll()
+            root = self.nal_tree_model.invisibleRootItem()
+            for i in range(root.rowCount()):
+                idx = self.nal_tree_model.index(i, 0)
+                self.nal_tree.expand(idx)
+
+        QTimer.singleShot(0, _apply)
 
     def _set_overlay(self, mode: OverlayMode) -> None:
         self._overlay_mode = mode

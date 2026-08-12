@@ -169,6 +169,17 @@ class NalTreeModel(QStandardItemModel):
                 self._add_cu(ctu_item, cu)
 
     def _add_cu(self, parent_item: QStandardItem, cu: CU) -> None:
+        """Add a CU to the tree.
+
+        If the CU has no PU/TU (i.e. it was split into smaller CUs),
+        its children are promoted to the parent level to avoid
+        CU->CU->CU nesting chains.
+        """
+        if not cu.pus and not cu.tus and cu.children:
+            for child in cu.children:
+                self._add_cu(parent_item, child)
+            return
+
         label = f"CU ({cu.x},{cu.y}) {cu.width}x{cu.height} d{cu.depth} {cu.pred_mode}"
         cu_item = QStandardItem(label)
         cu_item.setEditable(False)
