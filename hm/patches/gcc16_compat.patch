@@ -1,0 +1,22 @@
+# HM-18.0 GCC 16 Compatibility Patch
+#
+# GCC 16 introduces stricter warnings that break HM-18.0's -Werror build.
+# This patch disables those specific warnings-as-errors.
+#
+# Apply:
+#   cd third_party/HM
+#   git apply ../../hm/patches/gcc16_compat.patch
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 0e52aa4..3726dd8 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -68,7 +68,7 @@ endif()
+ # bb_enable_warnings( gcc -Wno-unused-variable )
+ # bb_enable_warnings( gcc-4.8 warnings-as-errors -Wno-unused-variable )
+ # for gcc 8.2:
+-bb_enable_warnings( gcc warnings-as-errors -Wno-sign-compare -Wno-class-memaccess)
++bb_enable_warnings( gcc warnings-as-errors -Wno-sign-compare -Wno-class-memaccess -Wno-error=array-bounds -Wno-error=stringop-overflow -Wno-error=unused-but-set-variable)
+ 
+ if( XCODE )
+   bb_enable_warnings( clang warnings-as-errors

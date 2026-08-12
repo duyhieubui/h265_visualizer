@@ -43,6 +43,23 @@ def clone() -> None:
     )
     print(f"HM cloned to {HM_SOURCE}")
 
+    apply_patches()
+
+
+def apply_patches() -> None:
+    patches = [
+        "gcc16_compat.patch",
+    ]
+    for patch_name in patches:
+        patch_path = PROJECT_ROOT / "hm" / "patches" / patch_name
+        if patch_path.exists():
+            print(f"Applying patch: {patch_name} ...")
+            subprocess.run(
+                ["git", "apply", str(patch_path)],
+                cwd=str(HM_SOURCE),
+                check=True,
+            )
+
 
 def build() -> None:
     if not HM_SOURCE.exists():
@@ -51,9 +68,13 @@ def build() -> None:
 
     HM_BUILD.mkdir(parents=True, exist_ok=True)
 
+    generator = []
+    if sys.platform == "win32":
+        generator = ["-G", "MinGW Makefiles"]
+
     print("Configuring HM with CMake ...")
     subprocess.run(
-        ["cmake", "-S", str(HM_SOURCE), "-B", str(HM_BUILD)],
+        ["cmake", "-S", str(HM_SOURCE), "-B", str(HM_BUILD)] + generator,
         cwd=str(PROJECT_ROOT),
         check=True,
     )
