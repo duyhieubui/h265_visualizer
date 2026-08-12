@@ -184,3 +184,78 @@ class TestReopenBitstream:
         main_window._load_bitstream(FIXTURE_HEVC, FIXTURE_TRACE)
         second_count = main_window._bitstream.nal_count
         assert first_count != second_count or True  # counts may differ
+
+
+class TestHeatmapOverlays:
+    """Tests for heatmap overlay modes (Milestone 9)."""
+
+    def test_overlay_mode_has_heatmaps(self):
+        assert hasattr(OverlayMode, "QP_HEATMAP")
+        assert hasattr(OverlayMode, "DEPTH_HEATMAP")
+        assert hasattr(OverlayMode, "PRED_MODE_MAP")
+
+    def test_set_qp_heatmap(self, main_window):
+        main_window._set_overlay(OverlayMode.QP_HEATMAP)
+        assert main_window._overlay_mode == OverlayMode.QP_HEATMAP
+
+    def test_set_depth_heatmap(self, main_window):
+        main_window._set_overlay(OverlayMode.DEPTH_HEATMAP)
+        assert main_window._overlay_mode == OverlayMode.DEPTH_HEATMAP
+
+    def test_set_pred_mode_map(self, main_window):
+        main_window._set_overlay(OverlayMode.PRED_MODE_MAP)
+        assert main_window._overlay_mode == OverlayMode.PRED_MODE_MAP
+
+    def test_heatmap_renders_with_picture(self, main_window):
+        """Heatmap should not crash when a picture is loaded."""
+        if not FIXTURE_HEVC_HM.exists():
+            pytest.skip("HM bitstream not available")
+        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        if main_window._backend is None:
+            pytest.skip("HM decoder not available")
+        for mode in [
+            OverlayMode.QP_HEATMAP,
+            OverlayMode.DEPTH_HEATMAP,
+            OverlayMode.PRED_MODE_MAP,
+        ]:
+            main_window._set_overlay(mode)
+            assert main_window._overlay_mode == mode
+
+
+class TestReconstructionPanel:
+    """Tests for the reconstruction panel (Milestone 6)."""
+
+    def test_panel_exists(self, main_window):
+        assert hasattr(main_window, "reconstruction_panel")
+
+    def test_panel_shows_empty(self, main_window):
+        main_window.reconstruction_panel.show_empty()
+
+    def test_panel_shows_block_with_picture(self, main_window):
+        if not FIXTURE_HEVC_HM.exists():
+            pytest.skip("HM bitstream not available")
+        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        if main_window._backend is None:
+            pytest.skip("HM decoder not available")
+        main_window.reconstruction_panel.show_block(0, 0, 32, 32)
+
+
+class TestStatisticsPanel:
+    """Tests for the statistics panel (Milestone 9)."""
+
+    def test_panel_exists(self, main_window):
+        assert hasattr(main_window, "statistics_panel")
+
+    def test_panel_shows_empty(self, main_window):
+        main_window.statistics_panel.show_empty()
+
+    def test_panel_shows_picture(self, main_window):
+        if not FIXTURE_HEVC_HM.exists():
+            pytest.skip("HM bitstream not available")
+        main_window._load_bitstream(FIXTURE_HEVC_HM)
+        if main_window._backend is None:
+            pytest.skip("HM decoder not available")
+        main_window.statistics_panel.show_picture(main_window._picture)
+        label = main_window.statistics_panel._summary_label.text()
+        assert "POC=" in label
+        assert "CTUs" in label

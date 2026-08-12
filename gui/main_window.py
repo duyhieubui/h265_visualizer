@@ -22,8 +22,10 @@ from gui.coefficient_view import CoefficientPanel
 from gui.frame_view import FrameView, OverlayMode
 from gui.nal_tree import NalTreeModel
 from gui.prediction_view import PredictionPanel
+from gui.reconstruction_view import ReconstructionPanel
 from gui.reference_view import ReferencePanel
 from gui.search_view import SearchPanel
+from gui.statistics_view import StatisticsPanel
 from gui.syntax_view import SyntaxPanel
 from gui.timeline import FrameNavigator
 from gui.transform_view import TransformPanel
@@ -127,18 +129,20 @@ class MainWindow(QMainWindow):
         self.prediction_panel = PredictionPanel()
         self.transform_panel = TransformPanel()
         self.coefficient_panel = CoefficientPanel()
+        self.reconstruction_panel = ReconstructionPanel()
         self.reference_panel = ReferencePanel()
         self.search_panel = SearchPanel()
+        self.statistics_panel = StatisticsPanel()
 
         self.inspector = QTabWidget()
         self.inspector.addTab(self.syntax_panel, "Syntax")
         self.inspector.addTab(self.prediction_panel, "Prediction")
         self.inspector.addTab(self.transform_panel, "Transform")
         self.inspector.addTab(self.coefficient_panel, "Coefficients")
-        self.inspector.addTab(QWidget(), "Reconstruction")
+        self.inspector.addTab(self.reconstruction_panel, "Reconstruction")
         self.inspector.addTab(self.reference_panel, "References")
         self.inspector.addTab(self.search_panel, "Search")
-        self.inspector.addTab(QWidget(), "Raw")
+        self.inspector.addTab(self.statistics_panel, "Statistics")
 
         right_dock = QDockWidget("Inspector", self)
         right_dock.setWidget(self.inspector)
@@ -168,6 +172,22 @@ class MainWindow(QMainWindow):
             act.setChecked(mode == OverlayMode.NONE)
             act.triggered.connect(lambda checked, m=mode: self._set_overlay(m))
             group.addAction(act)
+            toolbar.addAction(act)
+
+        toolbar.addSeparator()
+
+        heatmap_group = QActionGroup(self)
+        heatmap_group.setExclusive(False)
+
+        for mode in [
+            OverlayMode.QP_HEATMAP,
+            OverlayMode.DEPTH_HEATMAP,
+            OverlayMode.PRED_MODE_MAP,
+        ]:
+            act = QAction(mode.name, self)
+            act.setCheckable(True)
+            act.triggered.connect(lambda checked, m=mode: self._set_overlay(m))
+            heatmap_group.addAction(act)
             toolbar.addAction(act)
 
         toolbar.addSeparator()
@@ -226,6 +246,7 @@ class MainWindow(QMainWindow):
             self.coefficient_panel.show_empty()
             self.reference_panel.show_empty()
             self.search_panel.show_empty()
+            self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, CU):
             self.syntax_panel.show_cu(block)
             if block.pus:
@@ -244,16 +265,19 @@ class MainWindow(QMainWindow):
                 self.search_panel.show_candidates(block.mode_candidates)
             else:
                 self.search_panel.show_empty()
+            self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, PU):
             self.syntax_panel.show_pu(block)
             self.prediction_panel.show_pu(block)
             self.reference_panel.show_pu(block)
             self.search_panel.show_empty()
+            self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, TU):
             self.syntax_panel.show_tu(block)
             self.transform_panel.show_tu(block)
             self.coefficient_panel.show_tu(block)
             self.search_panel.show_empty()
+            self.reconstruction_panel.show_block(bx, by, bw, bh)
 
     def _on_nal_selection_changed(self) -> None:
         indexes = self.nal_tree.selectedIndexes()
@@ -301,6 +325,8 @@ class MainWindow(QMainWindow):
         self.frame_view.set_picture(picture, rgb)
         self.frame_view.set_overlay_mode(self._overlay_mode)
         self.frame_view.set_show_motion_vectors(self._show_mv)
+        self.reconstruction_panel.set_picture(picture)
+        self.statistics_panel.show_picture(picture)
 
     # ------------------------------------------------------------------ #
     # File operations
@@ -413,6 +439,8 @@ class MainWindow(QMainWindow):
         self.navigator.set_frame_count(0)
         self.syntax_panel.show_empty()
         self.search_panel.show_empty()
+        self.reconstruction_panel.show_empty()
+        self.statistics_panel.show_empty()
         self._update_status()
 
     def _update_status(self) -> None:

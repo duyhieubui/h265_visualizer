@@ -28,6 +28,9 @@ class OverlayMode(Enum):
     CU = auto()
     PU = auto()
     TU = auto()
+    QP_HEATMAP = auto()
+    DEPTH_HEATMAP = auto()
+    PRED_MODE_MAP = auto()
 
 
 _OVERLAY_COLORS = {
@@ -35,6 +38,12 @@ _OVERLAY_COLORS = {
     OverlayMode.CU: QColor(0, 180, 255, 200),
     OverlayMode.PU: QColor(255, 180, 0, 200),
     OverlayMode.TU: QColor(255, 80, 255, 200),
+}
+
+_HEATMAP_MODES = {
+    OverlayMode.QP_HEATMAP,
+    OverlayMode.DEPTH_HEATMAP,
+    OverlayMode.PRED_MODE_MAP,
 }
 
 _SELECTION_PEN = QPen(QColor(255, 0, 0, 255), 2)
@@ -74,9 +83,33 @@ class FrameScene(QGraphicsScene):
             painter.fillRect(rect, QColor(30, 30, 30))
             return
 
+        if self._overlay_mode in _HEATMAP_MODES and self._picture is not None:
+            self._draw_heatmap_background(painter)
+            return
+
         h, w = self._rgb.shape[:2]
         qimage = QImage(
             self._rgb.data, w, h, w * 3, QImage.Format.Format_RGB888
+        )
+        painter.drawImage(QRectF(0, 0, w, h), qimage)
+
+    def _draw_heatmap_background(self, painter: QPainter) -> None:
+        from rendering.overlays import (
+            render_qp_heatmap,
+            render_depth_heatmap,
+            render_pred_mode_map,
+        )
+
+        if self._overlay_mode == OverlayMode.QP_HEATMAP:
+            heatmap = render_qp_heatmap(self._picture)
+        elif self._overlay_mode == OverlayMode.DEPTH_HEATMAP:
+            heatmap = render_depth_heatmap(self._picture)
+        else:
+            heatmap = render_pred_mode_map(self._picture)
+
+        h, w = heatmap.shape[:2]
+        qimage = QImage(
+            heatmap.data, w, h, w * 3, QImage.Format.Format_RGB888
         )
         painter.drawImage(QRectF(0, 0, w, h), qimage)
 
@@ -84,7 +117,7 @@ class FrameScene(QGraphicsScene):
         if self._picture is None:
             return
 
-        if self._overlay_mode != OverlayMode.NONE:
+        if self._overlay_mode not in _HEATMAP_MODES and self._overlay_mode != OverlayMode.NONE:
             self._draw_overlays(painter)
 
         if self._show_motion_vectors:
