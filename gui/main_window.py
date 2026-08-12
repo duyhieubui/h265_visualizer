@@ -13,7 +13,6 @@ from PyQt6.QtWidgets import (
     QTabWidget,
     QToolBar,
     QTreeView,
-    QWidget,
 )
 
 from backend.bitstream_parser import parse_bitstream
@@ -26,6 +25,7 @@ from gui.nal_tree import NalTreeModel
 from gui.prediction_view import PredictionPanel
 from gui.reconstruction_view import ReconstructionPanel
 from gui.reference_view import ReferencePanel
+from gui.raw_view import RawViewPanel
 from gui.search_view import SearchPanel
 from gui.statistics_view import StatisticsPanel
 from gui.syntax_view import SyntaxPanel
@@ -62,6 +62,7 @@ class MainWindow(QMainWindow):
         self._build_docks()
         self._build_toolbar()
         self._build_statusbar()
+        self._build_shortcuts()
 
     # ------------------------------------------------------------------ #
     # UI construction
@@ -138,6 +139,7 @@ class MainWindow(QMainWindow):
         self.reference_panel = ReferencePanel()
         self.search_panel = SearchPanel()
         self.statistics_panel = StatisticsPanel()
+        self.raw_panel = RawViewPanel()
 
         self.inspector = QTabWidget()
         self.inspector.addTab(self.syntax_panel, "Syntax")
@@ -148,6 +150,7 @@ class MainWindow(QMainWindow):
         self.inspector.addTab(self.reference_panel, "References")
         self.inspector.addTab(self.search_panel, "Search")
         self.inspector.addTab(self.statistics_panel, "Statistics")
+        self.inspector.addTab(self.raw_panel, "Raw")
 
         right_dock = QDockWidget("Inspector", self)
         right_dock.setWidget(self.inspector)
@@ -214,6 +217,27 @@ class MainWindow(QMainWindow):
         self.status = QStatusBar()
         self.setStatusBar(self.status)
         self.status.showMessage("No file loaded")
+
+    def _build_shortcuts(self) -> None:
+        from PyQt6.QtGui import QKeySequence, QShortcut
+
+        QShortcut(QKeySequence("Right"), self, activated=self.navigator._go_next)
+        QShortcut(QKeySequence("Left"), self, activated=self.navigator._go_prev)
+        QShortcut(QKeySequence("Home"), self, activated=self.navigator._go_first)
+        QShortcut(QKeySequence("End"), self, activated=self.navigator._go_last)
+        QShortcut(
+            QKeySequence("Ctrl+O"), self, activated=self._on_open_bitstream
+        )
+        QShortcut(
+            QKeySequence("Ctrl+W"), self, activated=self._on_close_files
+        )
+        QShortcut(
+            QKeySequence("F5"), self, activated=self._on_load_dummy
+        )
+        QShortcut(
+            QKeySequence("M"), self,
+            activated=lambda: self._toggle_mv(not self._show_mv)
+        )
 
     # ------------------------------------------------------------------ #
     # Overlay / view controls
@@ -348,6 +372,7 @@ class MainWindow(QMainWindow):
                 f"{nal.nal_type_name} | offset=0x{nal.offset:08X} "
                 f"size={nal.size} tid={nal.temporal_id}"
             )
+            self.raw_panel.show_nal(nal)
             from model.nal import is_vcl
             if is_vcl(nal.nal_type) and self._bitstream is not None:
                 vcls = self._bitstream.vcl_units()
@@ -628,6 +653,7 @@ class MainWindow(QMainWindow):
         self.search_panel.show_empty()
         self.reconstruction_panel.show_empty()
         self.statistics_panel.show_empty()
+        self.raw_panel.show_empty()
         self.nal_tree_model.set_picture(None, 0)
         self._update_status()
 

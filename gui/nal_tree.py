@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-from typing import Any
-
-from PyQt6.QtCore import QAbstractItemModel, QModelIndex, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QStandardItem, QStandardItemModel
 
 from model.bitstream import Bitstream
-from model.ctu import CTU
 from model.cu import CU
 from model.nal import NalUnit, is_vcl
 from model.picture import Picture
