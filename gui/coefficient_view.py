@@ -28,6 +28,9 @@ class CoefficientPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._tu: TU | None = None
+        self._qp: int = 0
+        self._pred_mode: str = "UNKNOWN"
+        self._bit_depth: int = 8
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -67,8 +70,13 @@ class CoefficientPanel(QWidget):
         self._stats_label = QLabel("")
         layout.addWidget(self._stats_label)
 
-    def show_tu(self, tu: TU) -> None:
+    def show_tu(
+        self, tu: TU, qp: int = 0, pred_mode: str = "UNKNOWN", bit_depth: int = 8
+    ) -> None:
         self._tu = tu
+        self._qp = qp
+        self._pred_mode = pred_mode
+        self._bit_depth = bit_depth
         self._on_changed()
 
     def show_empty(self) -> None:
@@ -104,27 +112,43 @@ class CoefficientPanel(QWidget):
         comp = self._component_selector.currentIndex()
         mode = self._mode_selector.currentIndex()
 
+        is_chroma = comp > 0
         if comp == 0:
-            if mode == 0:
-                return tu.coeff_y
-            elif mode == 1:
-                return tu.inverse_quant_y
-            else:
-                return tu.residual_y
+            coeff = tu.coeff_y
+            inv_quant = tu.inverse_quant_y
+            residual = tu.residual_y
         elif comp == 1:
-            if mode == 0:
-                return tu.coeff_cb
-            elif mode == 1:
-                return tu.inverse_quant_cb
-            else:
-                return tu.residual_cb
+            coeff = tu.coeff_cb
+            inv_quant = tu.inverse_quant_cb
+            residual = tu.residual_cb
         else:
-            if mode == 0:
-                return tu.coeff_cr
-            elif mode == 1:
-                return tu.inverse_quant_cr
-            else:
-                return tu.residual_cr
+            coeff = tu.coeff_cr
+            inv_quant = tu.inverse_quant_cr
+            residual = tu.residual_cr
+
+        if mode == 0:
+            return coeff
+        elif mode == 1:
+            if inv_quant is not None:
+                return inv_quant
+            if coeff is None:
+                return None
+            from rendering.hevc_transform import inverse_quantize
+            return inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+        else:
+            if residual is not None:
+                return residual
+            if coeff is None:
+                return None
+            from rendering.hevc_transform import inverse_quantize, inverse_transform
+            iq = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+            use_dst = (
+                not is_chroma
+                and tu.width == 4
+                and tu.height == 4
+                and self._pred_mode == "INTRA"
+            )
+            return inverse_transform(iq, self._bit_depth, use_dst)
 
     def _display_image(self, arr: np.ndarray) -> None:
         arr_float = arr.astype(np.float64)

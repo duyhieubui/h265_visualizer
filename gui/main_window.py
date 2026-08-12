@@ -442,15 +442,19 @@ class MainWindow(QMainWindow):
         elif isinstance(block, TU):
             self.syntax_panel.show_tu(block)
             self.transform_panel.show_tu(block)
-            self.coefficient_panel.show_tu(block)
             cu = self._find_parent_cu(block)
             if cu is not None:
+                bit_depth = self._picture.bit_depth if self._picture else 8
+                self.coefficient_panel.show_tu(
+                    block, qp=cu.qp, pred_mode=cu.pred_mode, bit_depth=bit_depth
+                )
                 self._show_prediction_for_cu(cu)
                 if cu.mode_candidates:
                     self.search_panel.show_candidates(cu.mode_candidates)
                 else:
                     self.search_panel.show_empty()
             else:
+                self.coefficient_panel.show_tu(block)
                 self.prediction_panel.show_empty()
                 self.reference_panel.show_empty()
                 self.search_panel.show_empty()
@@ -466,8 +470,11 @@ class MainWindow(QMainWindow):
 
     def _show_transform_for_cu(self, cu: CU) -> None:
         if cu.tus:
+            bit_depth = self._picture.bit_depth if self._picture else 8
             self.transform_panel.show_tu(cu.tus[0])
-            self.coefficient_panel.show_tu(cu.tus[0])
+            self.coefficient_panel.show_tu(
+                cu.tus[0], qp=cu.qp, pred_mode=cu.pred_mode, bit_depth=bit_depth
+            )
         else:
             self.transform_panel.show_empty()
             self.coefficient_panel.show_empty()
