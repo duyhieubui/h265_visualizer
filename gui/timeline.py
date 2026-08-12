@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import (
+    QLabel,
+    QLineEdit,
     QSpinBox,
     QToolBar,
     QToolButton,
@@ -15,6 +17,7 @@ class FrameNavigator(QToolBar):
     """Toolbar for navigating between decoded pictures."""
 
     frameChanged = pyqtSignal(int)
+    goToPoc = pyqtSignal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Navigation", parent)
@@ -29,6 +32,11 @@ class FrameNavigator(QToolBar):
         self._btn_prev.setText("Prev")
         self._btn_prev.clicked.connect(self._go_prev)
 
+        self._frame_spin = QSpinBox()
+        self._frame_spin.setMinimum(0)
+        self._frame_spin.setMaximum(0)
+        self._frame_spin.valueChanged.connect(self._on_spin_changed)
+
         self._btn_next = QToolButton()
         self._btn_next.setText("Next")
         self._btn_next.clicked.connect(self._go_next)
@@ -37,16 +45,21 @@ class FrameNavigator(QToolBar):
         self._btn_last.setText("Last")
         self._btn_last.clicked.connect(self._go_last)
 
-        self._frame_spin = QSpinBox()
-        self._frame_spin.setMinimum(0)
-        self._frame_spin.setMaximum(0)
-        self._frame_spin.valueChanged.connect(self._on_spin_changed)
+        self._poc_label = QLabel("POC:")
+        self._poc_input = QLineEdit()
+        self._poc_input.setPlaceholderText("0")
+        self._poc_input.setMaximumWidth(60)
+        self._poc_input.returnPressed.connect(self._on_poc_entered)
 
         self.addWidget(self._btn_first)
         self.addWidget(self._btn_prev)
         self.addWidget(self._frame_spin)
         self.addWidget(self._btn_next)
         self.addWidget(self._btn_last)
+
+        self.addSeparator()
+        self.addWidget(self._poc_label)
+        self.addWidget(self._poc_input)
 
         self._update_enabled()
 
@@ -93,6 +106,15 @@ class FrameNavigator(QToolBar):
         self._current = value
         self._update_enabled()
         self.frameChanged.emit(value)
+
+    def _on_poc_entered(self) -> None:
+        text = self._poc_input.text().strip()
+        if text:
+            try:
+                poc = int(text)
+                self.goToPoc.emit(poc)
+            except ValueError:
+                pass
 
     def _update_enabled(self) -> None:
         self._btn_first.setEnabled(self._current > 0)

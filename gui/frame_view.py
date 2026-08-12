@@ -254,6 +254,15 @@ class FrameView(QGraphicsView):
     def highlight_block(self, x: int, y: int, w: int, h: int) -> None:
         self._scene.set_selected_rect(QRectF(x, y, w, h))
 
+    def zoom_to_block(self, x: int, y: int, w: int, h: int) -> None:
+        """Zoom and center the view on a specific block."""
+        self.fitInView(QRectF(x, y, w, h), Qt.AspectRatioMode.KeepAspectRatio)
+        self._zoom = self.transform().m11()
+
+    def ensure_block_visible(self, x: int, y: int, w: int, h: int) -> None:
+        """Scroll the view to make a block visible (no zoom change)."""
+        self.ensureVisible(QRectF(x, y, w, h), 50, 50)
+
     def wheelEvent(self, event) -> None:
         factor = 1.15
         if event.angleDelta().y() > 0:
@@ -267,5 +276,27 @@ class FrameView(QGraphicsView):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = self.mapToScene(event.position().toPoint())
-            self.blockSelected.emit(int(pos.x()), int(pos.y()))
+            modifiers = event.modifiers()
+            if modifiers & Qt.KeyboardModifier.ShiftModifier:
+                self.blockSelected.emit(int(pos.x()), int(pos.y()))
+                self._select_level = "CU"
+            elif modifiers & Qt.KeyboardModifier.ControlModifier:
+                self.blockSelected.emit(int(pos.x()), int(pos.y()))
+                self._select_level = "CTU"
+            else:
+                self.blockSelected.emit(int(pos.x()), int(pos.y()))
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = self.mapToScene(event.position().toPoint())
+            x, y = int(pos.x()), int(pos.y())
+            if self._scene._picture is not None:
+                block = self._scene._picture.find_block(x, y, level="AUTO")
+                if block is not None:
+                    bx = getattr(block, "x", x)
+                    by = getattr(block, "y", y)
+                    bw = getattr(block, "width", 64)
+                    bh = getattr(block, "height", 64)
+                    self.zoom_to_block(bx, by, bw, bh)
+        super().mouseDoubleClickEvent(event)

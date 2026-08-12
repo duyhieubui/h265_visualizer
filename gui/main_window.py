@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QDockWidget,
     QFileDialog,
     QMainWindow,
+    QMessageBox,
     QStatusBar,
     QTabWidget,
     QToolBar,
@@ -205,6 +206,7 @@ class MainWindow(QMainWindow):
 
         self.navigator = FrameNavigator()
         self.navigator.frameChanged.connect(self._on_frame_changed)
+        self.navigator.goToPoc.connect(self._on_go_to_poc)
         self.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.navigator)
 
@@ -230,7 +232,9 @@ class MainWindow(QMainWindow):
     def _on_block_selected(self, x: int, y: int) -> None:
         if self._picture is None:
             return
-        block = self._picture.find_block(x, y, level="AUTO")
+        level = self.frame_view._select_level
+        self.frame_view._select_level = "AUTO"
+        block = self._picture.find_block(x, y, level=level)
         if block is None:
             return
 
@@ -367,6 +371,7 @@ class MainWindow(QMainWindow):
             return
         x, y, w, h = user_data[1], user_data[2], user_data[3], user_data[4]
         self.frame_view.highlight_block(x, y, w, h)
+        self.frame_view.ensure_block_visible(x, y, w, h)
 
         block = self._picture.find_block(x + w // 2, y + h // 2, level="AUTO")
         if block is not None:
@@ -434,6 +439,26 @@ class MainWindow(QMainWindow):
 
     def _on_load_error(self, index: int, msg: str) -> None:
         self.status.showMessage(f"Error loading frame {index}: {msg}")
+
+    def _on_go_to_poc(self, poc: int) -> None:
+        if self._backend is None:
+            self.status.showMessage("No bitstream loaded")
+            return
+        if not hasattr(self._backend, '_poc_cache'):
+            self._backend._poc_cache = {}
+        if poc in self._backend._poc_cache:
+            idx = self._backend._poc_cache[poc]
+            self.navigator.set_current_frame(idx)
+            self._on_frame_changed(idx)
+        else:
+            for i in range(self._backend.picture_count()):
+                pic = self._backend.load_picture(i)
+                self._backend._poc_cache[pic.poc] = i
+                if pic.poc == poc:
+                    self.navigator.set_current_frame(i)
+                    self._on_frame_changed(i)
+                    return
+            self.status.showMessage(f"POC {poc} not found")
 
     # ------------------------------------------------------------------ #
     # Picture loading
@@ -543,9 +568,12 @@ class MainWindow(QMainWindow):
             if trace_path is not None:
                 from backend.correlation import check_correlation
                 if not check_correlation(path, trace_path):
-                    self.status.showMessage(
-                        f"WARNING: Trace hash mismatch — trace may not "
-                        f"correspond to this bitstream"
+                    QMessageBox.warning(
+                        self,
+                        "Trace Correlation Warning",
+                        f"The trace file's bitstream hash does not match "
+                        f"the opened bitstream.\n\nThe trace data may not "
+                        f"correspond to this bitstream.",
                     )
             count = self._backend.picture_count()
             self.navigator.set_frame_count(count)
@@ -556,18 +584,24 @@ class MainWindow(QMainWindow):
             # HM decoder not built — NAL tree still works
             self._backend = None
             self.navigator.set_frame_count(0)
-            self.status.showMessage(
-                f"BS: {path.name} — HM decoder not available, "
-                f"showing NAL tree only"
+            QMessageBox.information(
+                self,
+                "HM Decoder Not Available",
+                f"The HM decoder executable was not found.\n\n"
+                f"NAL tree is shown, but decoded pictures are not available.\n"
+                f"Build HM: cmake -S third_party/HM -B build/hm && "
+                f"cmake --build build/hm",
             )
             return
-        except Exception:
-            # Decode failed and no trace — NAL tree still works
+        except Exception as e:
+            # Decode failed — NAL tree still works
             self._backend = None
             self.navigator.set_frame_count(0)
-            self.status.showMessage(
-                f"BS: {path.name} — decode failed, "
-                f"showing NAL tree only"
+            QMessageBox.warning(
+                self,
+                "Decode Failed",
+                f"Failed to decode bitstream: {e}\n\n"
+                f"NAL tree is shown.",
             )
             return
 
