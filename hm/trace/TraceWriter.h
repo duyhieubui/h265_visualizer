@@ -57,9 +57,9 @@ struct TUData {
     int x, y, width, height;
     int cbf_y, cbf_cb, cbf_cr;
     // Coefficients stored as flat arrays (row-major)
-    std::vector<int16_t> coeff_y;
-    std::vector<int16_t> coeff_cb;
-    std::vector<int16_t> coeff_cr;
+    std::vector<int32_t> coeff_y;
+    std::vector<int32_t> coeff_cb;
+    std::vector<int32_t> coeff_cr;
 };
 
 struct CUData {

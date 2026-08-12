@@ -263,6 +263,49 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
     tu.cbf_y = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Y);
     tu.cbf_cb = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cb);
     tu.cbf_cr = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cr);
+
+    // Extract quantized coefficients for this TU
+    // The coefficient buffer covers the entire CTU in raster order.
+    // Coefficient offset for luma = absPartIdx * (minCUSize^2)
+    {
+        const TComSPS* sps = pCtu->getSlice()->getSPS();
+        const Int minCUSize = (1 << sps->getLog2MinCodingBlockSize());
+        const Int ctuWidth = sps->getMaxCUWidth();
+        const Int coeffBufSize = ctuWidth * ctuWidth;
+
+        // Luma coefficients
+        if (tu.cbf_y) {
+            TCoeff* coeffY = pCtu->getCoeff(COMPONENT_Y);
+            Int coeffOffset = uiAbsPartIdx * (minCUSize * minCUSize);
+            Int numCoeffs = cu.width * cu.height;
+            // Bounds check
+            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= coeffBufSize) {
+                tu.coeff_y.assign(coeffY + coeffOffset, coeffY + coeffOffset + numCoeffs);
+            }
+        }
+
+        // Chroma coefficients (4:2:0 — half size in each dimension)
+        const Int chromaWidth = cu.width >> 1;
+        const Int chromaHeight = cu.height >> 1;
+        const Int chromaBufSize = (ctuWidth >> 1) * (ctuWidth >> 1);
+        if (tu.cbf_cb && chromaWidth > 0) {
+            TCoeff* coeffCb = pCtu->getCoeff(COMPONENT_Cb);
+            Int coeffOffset = (uiAbsPartIdx * (minCUSize * minCUSize)) >> 2;
+            Int numCoeffs = chromaWidth * chromaHeight;
+            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
+                tu.coeff_cb.assign(coeffCb + coeffOffset, coeffCb + coeffOffset + numCoeffs);
+            }
+        }
+        if (tu.cbf_cr && chromaWidth > 0) {
+            TCoeff* coeffCr = pCtu->getCoeff(COMPONENT_Cr);
+            Int coeffOffset = (uiAbsPartIdx * (minCUSize * minCUSize)) >> 2;
+            Int numCoeffs = chromaWidth * chromaHeight;
+            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
+                tu.coeff_cr.assign(coeffCr + coeffOffset, coeffCr + coeffOffset + numCoeffs);
+            }
+        }
+    }
+
     cu.tus.push_back(tu);
 
     return cu;

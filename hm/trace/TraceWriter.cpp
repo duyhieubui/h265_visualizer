@@ -82,12 +82,12 @@ public:
         }
     }
 
-    void write_bin(const std::vector<int16_t>& arr) {
+    void write_bin(const std::vector<int32_t>& arr) {
         if (arr.empty()) {
             write_nil();
             return;
         }
-        size_t nbytes = arr.size() * sizeof(int16_t);
+        size_t nbytes = arr.size() * sizeof(int32_t);
         if (nbytes <= 0xFF) {
             m_data.push_back(0xC4);
             m_data.push_back(static_cast<uint8_t>(nbytes));
@@ -112,9 +112,18 @@ private:
 };
 
 // Encode array as {dtype, shape, bytes} dict (matching Python _encode_array)
-// (Currently unused — kept for future coefficient export)
-// static void encode_array(MsgpackBuffer& buf, const std::vector<int16_t>& arr,
-//                          const std::vector<int>& shape) { ... }
+static void encode_array(MsgpackBuffer& buf, const std::vector<int32_t>& arr,
+                         const std::vector<int>& shape) {
+    buf.write_map_header(3);
+    buf.write_str("dtype");
+    buf.write_str("int32");
+    buf.write_str("shape");
+    buf.write_array_header(shape.size());
+    for (int s : shape)
+        buf.write_i32(s);
+    buf.write_str("bytes");
+    buf.write_bin(arr);
+}
 
 static void encode_mv(MsgpackBuffer& buf, const MVData& mv) {
     buf.write_map_header(2);
@@ -145,7 +154,7 @@ static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
 }
 
 static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
-    buf.write_map_header(7);
+    buf.write_map_header(10);
     buf.write_str("x");           buf.write_i32(tu.x);
     buf.write_str("y");           buf.write_i32(tu.y);
     buf.write_str("width");       buf.write_i32(tu.width);
@@ -153,8 +162,9 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("cbf_y");       buf.write_i32(tu.cbf_y);
     buf.write_str("cbf_cb");      buf.write_i32(tu.cbf_cb);
     buf.write_str("cbf_cr");      buf.write_i32(tu.cbf_cr);
-    // Note: coefficients would be written here but are omitted for now
-    // to keep the trace compact. They can be added later.
+    buf.write_str("coeff_y");     encode_array(buf, tu.coeff_y, {(int)tu.height, (int)tu.width});
+    buf.write_str("coeff_cb");    encode_array(buf, tu.coeff_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("coeff_cr");    encode_array(buf, tu.coeff_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
 }
 
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {

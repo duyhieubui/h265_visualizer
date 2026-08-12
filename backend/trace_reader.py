@@ -35,8 +35,13 @@ def _encode_array(arr: np.ndarray) -> dict[str, Any]:
 
 
 def _decode_array(d: dict[str, Any]) -> np.ndarray:
+    if d is None:
+        return None
+    raw = d.get("bytes")
+    if raw is None:
+        return None
     return np.frombuffer(
-        d["bytes"], dtype=np.dtype(d["dtype"])
+        raw, dtype=np.dtype(d["dtype"])
     ).reshape(d["shape"])
 
 
@@ -224,6 +229,8 @@ class TraceReader:
                     result[key] = [_decode_array(v) for v in value]
                 else:
                     result[key] = [self._decode_picture(v) for v in value]
+            elif value is None:
+                result[key] = None
             else:
                 result[key] = value
         return result
