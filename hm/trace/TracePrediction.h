@@ -1,0 +1,48 @@
+// TracePrediction.h - Capture hook for prediction samples during HM decode
+//
+// Prediction samples are transient in HM: they are written into the
+// reconstruction YUV buffers (m_ppcYuvReco) and immediately overwritten by
+// the residual-addition step. To expose them in the normalized trace we
+// copy them out at reconstruction time into a per-CTU stash keyed by
+// absolute pixel position. The trace collector (TraceCollector.cpp) then
+// reads the stash when building TUData.
+//
+// Coordinate convention: all (x, y, width, height) arguments are in the
+// sample space of the given component (luma coords for COMPONENT_Y,
+// component-scaled coords for chroma). The caller is responsible for
+// applying the chroma scale.
+//
+// This header is included from the instrumented decoder (TDecCu.cpp) and
+// from the trace collector. It only depends on HM types.
+
+#ifndef TRACE_PREDICTION_H
+#define TRACE_PREDICTION_H
+
+#include "TypeDef.h"
+
+#include <vector>
+
+namespace trace {
+
+// Begin a new CTU's prediction capture. Clears the stash.
+void beginCTU(Int x, Int y, Int width, Int height);
+
+// End prediction capture for the current CTU.
+void endCTU();
+
+// Copy prediction samples into the stash.
+//   x, y            — absolute position of the block, in the component's sample space
+//   width, height   — size of the block, in the component's sample space
+//   compID          — COMPONENT_Y / COMPONENT_Cb / COMPONENT_Cr
+//   src, stride     — source sample array (already component-scaled stride)
+void capturePrediction(Int x, Int y, Int width, Int height,
+                       ComponentID compID, const Pel* src, Int stride);
+
+// Look up captured prediction samples for a TU region (component coords).
+// Returns false if no matching block was captured.
+bool getPrediction(Int x, Int y, Int width, Int height,
+                   ComponentID compID, std::vector<int16_t>& out);
+
+} // namespace trace
+
+#endif // TRACE_PREDICTION_H

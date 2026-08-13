@@ -196,7 +196,7 @@ static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
 }
 
 static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
-    buf.write_map_header(19);
+    buf.write_map_header(22);
     buf.write_str("x");           buf.write_i32(tu.x);
     buf.write_str("y");           buf.write_i32(tu.y);
     buf.write_str("width");       buf.write_i32(tu.width);
@@ -216,6 +216,9 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("residual_y");   encode_array_i16(buf, tu.residual_y, {(int)tu.height, (int)tu.width});
     buf.write_str("residual_cb");  encode_array_i16(buf, tu.residual_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
     buf.write_str("residual_cr");  encode_array_i16(buf, tu.residual_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("prediction_y"); encode_array_i16(buf, tu.prediction_y, {(int)tu.height, (int)tu.width});
+    buf.write_str("prediction_cb"); encode_array_i16(buf, tu.prediction_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("prediction_cr"); encode_array_i16(buf, tu.prediction_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
 }
 
 // Encode ModeCandidate as a msgpack map
@@ -288,7 +291,7 @@ static void encode_ctu(MsgpackBuffer& buf, const CTUData& ctu) {
 }
 
 static void encode_picture(MsgpackBuffer& buf, const PictureData& pic) {
-    buf.write_map_header(9);
+    buf.write_map_header(10);
     buf.write_str("poc");           buf.write_i32(pic.poc);
     buf.write_str("temporal_id");   buf.write_i32(pic.temporal_id);
     buf.write_str("slice_type");    buf.write_str(pic.slice_type);
@@ -297,13 +300,14 @@ static void encode_picture(MsgpackBuffer& buf, const PictureData& pic) {
     buf.write_str("width");         buf.write_i32(pic.width);
     buf.write_str("height");        buf.write_i32(pic.height);
     buf.write_str("bit_depth");     buf.write_i32(pic.bit_depth);
+    buf.write_str("creation_date"); buf.write_str(pic.creation_date);
     buf.write_str("ctus");
     buf.write_array_header(pic.ctus.size());
     for (const auto& ctu : pic.ctus)
         encode_ctu(buf, ctu);
 }
 
-TraceWriter::TraceWriter() : m_open(false) {}
+TraceWriter::TraceWriter() : m_open(false), m_headerWritten(false) {}
 
 TraceWriter::~TraceWriter() {
     close();
@@ -316,6 +320,13 @@ bool TraceWriter::open(const std::string& path) {
         m_file.write(MAGIC, sizeof(MAGIC) - 1);
     }
     return m_open;
+}
+
+void TraceWriter::setMetadata(const std::string& hmVersion, const std::string& mode,
+                              const std::string& bitstreamHash) {
+    m_header.hm_version = hmVersion;
+    m_header.mode = mode;
+    m_header.bitstream_hash = bitstreamHash;
 }
 
 void TraceWriter::close() {
@@ -342,23 +353,47 @@ void TraceWriter::close() {
 }
 
 void TraceWriter::writeHeader(const Header& header) {
+    // Preserve metadata set via setMetadata (bitstream hash, mode).
+    std::string prevHash = m_header.bitstream_hash;
+    std::string prevMode = m_header.mode;
+    std::string prevVersion = m_header.hm_version;
+    m_header = header;
+    if (!prevHash.empty()) m_header.bitstream_hash = prevHash;
+    if (!prevMode.empty()) m_header.mode = prevMode;
+    if (!prevVersion.empty()) m_header.hm_version = prevVersion;
+
+    if (!m_open) return;
+    // Header is flushed lazily on the first writePicture() so the decoder can
+    // fill in SPS dimensions after parsing. If the caller already knows all
+    // fields, flush immediately so the file remains parseable even if no
+    // picture is ever written.
+    flushHeaderIfNeeded();
+}
+
+void TraceWriter::flushHeaderIfNeeded() {
+    if (m_headerWritten || !m_open) return;
+
     MsgpackBuffer buf;
     buf.write_map_header(10);
     buf.write_str("magic");            buf.write_str(MAGIC);
     buf.write_str("version");          buf.write_u32(TRACE_VERSION);
-    buf.write_str("hm_version");       buf.write_str(header.hm_version);
-    buf.write_str("mode");             buf.write_str(header.mode);
-    buf.write_str("bitstream_hash");   buf.write_str(header.bitstream_hash);
-    buf.write_str("width");            buf.write_u32(header.width);
-    buf.write_str("height");           buf.write_u32(header.height);
-    buf.write_str("bit_depth");        buf.write_u32(header.bit_depth);
-    buf.write_str("chroma_format");    buf.write_u32(header.chroma_format);
-    buf.write_str("creation_date");    buf.write_str(header.creation_date);
+    buf.write_str("hm_version");       buf.write_str(m_header.hm_version);
+    buf.write_str("mode");             buf.write_str(m_header.mode);
+    buf.write_str("bitstream_hash");   buf.write_str(m_header.bitstream_hash);
+    buf.write_str("width");            buf.write_u32(m_header.width);
+    buf.write_str("height");           buf.write_u32(m_header.height);
+    buf.write_str("bit_depth");        buf.write_u32(m_header.bit_depth);
+    buf.write_str("chroma_format");    buf.write_u32(m_header.chroma_format);
+    buf.write_str("creation_date");    buf.write_str(m_header.creation_date);
 
     writeBlock(buf.data());
+    m_headerWritten = true;
 }
 
 void TraceWriter::writePicture(const PictureData& pic) {
+    // Flush the header first so the SPS-based width/height are correct.
+    flushHeaderIfNeeded();
+
     m_pictureOffsets.push_back(static_cast<uint32_t>(m_file.tellp()));
 
     MsgpackBuffer buf;

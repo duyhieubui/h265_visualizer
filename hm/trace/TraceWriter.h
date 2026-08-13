@@ -72,6 +72,10 @@ struct TUData {
     std::vector<int16_t> residual_y;
     std::vector<int16_t> residual_cb;
     std::vector<int16_t> residual_cr;
+    // Prediction samples (decoder trace)
+    std::vector<int16_t> prediction_y;
+    std::vector<int16_t> prediction_cb;
+    std::vector<int16_t> prediction_cr;
 };
 
 struct ModeCandidate {
@@ -125,6 +129,7 @@ struct PictureData {
     std::string nal_type;
     int slice_index;
     int width, height, bit_depth;
+    std::string creation_date;
     std::vector<CTUData> ctus;
 };
 
@@ -136,12 +141,22 @@ public:
     bool open(const std::string& path);
     void close();
 
+    // Metadata set by the host app before the first picture is written;
+    // the header is flushed lazily on the first writePicture() call so the
+    // decoder can fill width/height from the SPS once it is parsed.
+    void setMetadata(const std::string& hmVersion, const std::string& mode,
+                     const std::string& bitstreamHash);
+
     void writeHeader(const Header& header);
     void writePicture(const PictureData& pic);
 
 private:
+    void flushHeaderIfNeeded();
+
     std::ofstream m_file;
     bool m_open;
+    bool m_headerWritten;
+    Header m_header;
     std::vector<uint32_t> m_pictureOffsets;
 
     // Msgpack buffer

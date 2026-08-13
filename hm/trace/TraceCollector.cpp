@@ -4,6 +4,7 @@
 // Converts TComDataCU internals into the normalized trace format.
 
 #include "TraceWriter.h"
+#include "TracePrediction.h"
 #include "TComDataCU.h"
 #include "TComSlice.h"
 #include "TComPic.h"
@@ -12,8 +13,103 @@
 
 #include <string>
 #include <vector>
+#include <ctime>
 
 namespace trace {
+
+// Prediction sample stash. Prediction is transient during reconstruction,
+// so we copy samples here at the capture points in TDecCu and read them
+// back when the collector builds TUData for the same CTU.
+namespace {
+struct PredictionBlock {
+    Int x, y, width, height;
+    ComponentID comp;
+    std::vector<int16_t> samples;
+};
+
+std::vector<PredictionBlock> g_predictionBlocks;
+bool g_predictionCaptureActive = false;
+}
+
+static const PredictionBlock* findPredictionBlock(Int x, Int y, Int width, Int height, ComponentID comp) {
+    for (size_t i = 0; i < g_predictionBlocks.size(); i++) {
+        const PredictionBlock& b = g_predictionBlocks[i];
+        if (b.x == x && b.y == y && b.width == width && b.height == height && b.comp == comp) {
+            return &b;
+        }
+    }
+    return NULL;
+}
+
+void beginCTU(Int x, Int y, Int width, Int height) {
+    g_predictionBlocks.clear();
+    g_predictionCaptureActive = true;
+}
+
+void endCTU() {
+    g_predictionCaptureActive = false;
+    g_predictionBlocks.clear();
+}
+
+void capturePrediction(Int x, Int y, Int width, Int height,
+                       ComponentID compID, const Pel* src, Int stride) {
+    if (!g_predictionCaptureActive) return;
+    if (width <= 0 || height <= 0 || !src) return;
+    PredictionBlock blk;
+    blk.x = x;
+    blk.y = y;
+    blk.width = width;
+    blk.height = height;
+    blk.comp = compID;
+    blk.samples.reserve((size_t)width * (size_t)height);
+    for (Int row = 0; row < height; row++) {
+        const Pel* srcRow = src + (size_t)row * stride;
+        for (Int col = 0; col < width; col++) {
+            blk.samples.push_back(static_cast<int16_t>(srcRow[col]));
+        }
+    }
+    g_predictionBlocks.push_back(blk);
+}
+
+bool getPrediction(Int x, Int y, Int width, Int height,
+                   ComponentID compID, std::vector<int16_t>& out) {
+    const PredictionBlock* b = findPredictionBlock(x, y, width, height, compID);
+    if (b) {
+        out = b->samples;
+        return true;
+    }
+
+    // No exact match. Intra CUs with transform splits (RQT) produce one
+    // captured block per sub-TU; the collector models a single TU per leaf
+    // CU, so assemble the region from captured blocks that tile it exactly.
+    out.assign((size_t)width * (size_t)height, 0);
+    std::vector<bool> covered((size_t)width * (size_t)height, false);
+    bool anyBlock = false;
+    for (size_t i = 0; i < g_predictionBlocks.size(); i++) {
+        const PredictionBlock& blk = g_predictionBlocks[i];
+        if (blk.comp != compID) continue;
+        if (blk.x < x || blk.y < y) continue;
+        if (blk.x + blk.width > x + width) continue;
+        if (blk.y + blk.height > y + height) continue;
+        anyBlock = true;
+        for (Int r = 0; r < blk.height; r++) {
+            for (Int c = 0; c < blk.width; c++) {
+                Int dr = blk.y - y + r;
+                Int dc = blk.x - x + c;
+                if (covered[(size_t)dr * width + dc]) {
+                    return false; // overlapping sub-blocks
+                }
+                covered[(size_t)dr * width + dc] = true;
+                out[(size_t)dr * width + dc] = blk.samples[(size_t)r * blk.width + c];
+            }
+        }
+    }
+    if (!anyBlock) return false;
+    for (size_t k = 0; k < covered.size(); k++) {
+        if (!covered[k]) return false; // region not fully covered
+    }
+    return true;
+}
 
 static std::string predModeToString(PredMode mode) {
     switch (mode) {
@@ -382,6 +478,20 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
         }
     }
 
+    // Collect prediction samples captured during reconstruction
+    {
+        std::vector<int16_t> pred;
+        if (getPrediction(tu.x, tu.y, tu.width, tu.height, COMPONENT_Y, pred)) {
+            tu.prediction_y = pred;
+        }
+        if (getPrediction(tu.x >> 1, tu.y >> 1, tu.width >> 1, tu.height >> 1, COMPONENT_Cb, pred)) {
+            tu.prediction_cb = pred;
+        }
+        if (getPrediction(tu.x >> 1, tu.y >> 1, tu.width >> 1, tu.height >> 1, COMPONENT_Cr, pred)) {
+            tu.prediction_cr = pred;
+        }
+    }
+
     cu.tus.push_back(tu);
 
     return cu;
@@ -416,6 +526,12 @@ PictureData collectPicture(TComPic* pcPic) {
     pic.width = pcSlice->getSPS()->getPicWidthInLumaSamples();
     pic.height = pcSlice->getSPS()->getPicHeightInLumaSamples();
     pic.bit_depth = pcSlice->getSPS()->getBitDepth(CHANNEL_TYPE_LUMA);
+    {
+        time_t now = time(NULL);
+        char buf[64];
+        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", localtime(&now));
+        pic.creation_date = buf;
+    }
 
     return pic;
 }

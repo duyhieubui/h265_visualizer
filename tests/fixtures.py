@@ -25,6 +25,7 @@ FIXTURE_HEVC = FIXTURE_DIR / "test_64x64_5frames.hevc"
 FIXTURE_TRACE = FIXTURE_DIR / "test_64x64_5frames.hmtrace"
 FIXTURE_HEVC_HM = FIXTURE_DIR / "test_64x64_5frames_hevc.hevc"
 FIXTURE_YUV_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.yuv"
+FIXTURE_TRACE_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.hmtrace"
 FIXTURE_ENC_CFG = FIXTURE_DIR / "encoder_test.cfg"
 FIXTURE_ENC_TRACE = FIXTURE_DIR / "test_64x64_5frames_enc.hmtrace"
 FIXTURE_HEVC_PFrames = FIXTURE_DIR / "test_64x64_5frames_pframes.hevc"
@@ -135,6 +136,8 @@ def generate_all() -> dict[str, Path]:
         paths_dict["hevc_hm"] = hm
         if FIXTURE_ENC_TRACE.exists():
             paths_dict["enc_trace"] = FIXTURE_ENC_TRACE
+        if FIXTURE_TRACE_HM_DEC.exists():
+            paths_dict["dec_trace"] = FIXTURE_TRACE_HM_DEC
     pf = generate_pframe_bitstream()
     if pf is not None:
         paths_dict["hevc_pframes"] = pf
@@ -312,6 +315,19 @@ def generate_hm_bitstream() -> Path | None:
                 str(dec_exe),
                 "-b", str(FIXTURE_HEVC_HM),
                 "-o", str(FIXTURE_YUV_HM_DEC),
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+        subprocess.run(
+            [
+                str(dec_exe),
+                "-b", str(FIXTURE_HEVC_HM),
+                "-o", str(FIXTURE_DIR / "test_64x64_5frames_dec_trace.yuv"),
+                f"--TraceOutput={FIXTURE_TRACE_HM_DEC}",
             ],
             cwd=str(paths.PROJECT_ROOT),
             check=True,

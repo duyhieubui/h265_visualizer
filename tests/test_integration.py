@@ -24,6 +24,7 @@ from tests.fixtures import (
     FIXTURE_TRACE,
     FIXTURE_HEVC_HM,
     FIXTURE_YUV_HM_DEC,
+    FIXTURE_TRACE_HM_DEC,
     FIXTURE_ENC_TRACE,
     FIXTURE_HEVC_PFrames,
     FIXTURE_YUV_PFrames_DEC,
@@ -776,3 +777,67 @@ class TestRealHMReferencePicture:
         assert ref.reconstructed_y is not None
         assert ref.reconstructed_y.shape == (HEIGHT, WIDTH)
         backend.close()
+
+
+@hm_available
+class TestRealHMDecoderTracePrediction:
+    """Integration: real HM decoder trace carries per-TU prediction samples."""
+
+    def test_dec_trace_exists(self):
+        if not FIXTURE_TRACE_HM_DEC.exists():
+            pytest.skip("Decoder trace fixture not available")
+        assert FIXTURE_TRACE_HM_DEC.stat().st_size > 0
+
+    def test_dec_trace_header(self):
+        from backend.trace_reader import TraceReader
+        if not FIXTURE_TRACE_HM_DEC.exists():
+            pytest.skip("Decoder trace fixture not available")
+        with TraceReader(FIXTURE_TRACE_HM_DEC) as reader:
+            assert reader.header.mode == "decoder"
+            assert reader.header.width == WIDTH
+            assert reader.header.height == HEIGHT
+
+    def test_prediction_present_on_all_tus(self):
+        """Every TU with recon samples should also have prediction_y."""
+        if not FIXTURE_TRACE_HM_DEC.exists():
+            pytest.skip("Decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_TRACE_HM_DEC) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        for tu in cu.tus:
+                            assert tu.prediction_y is not None, (
+                                f"TU at ({tu.x},{tu.y}) missing prediction_y"
+                            )
+                            assert tu.prediction_y.shape == (tu.height, tu.width)
+                            assert tu.prediction_y.dtype.name == "int16"
+
+    def test_prediction_and_recon_are_consistent(self):
+        """recon = prediction + residual, clipped to bit depth."""
+        if not FIXTURE_TRACE_HM_DEC.exists():
+            pytest.skip("Decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_TRACE_HM_DEC) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+            for ctu in pic.ctus:
+                for cu in ctu.cus:
+                    for tu in cu.tus:
+                        if tu.recon_y is None or tu.prediction_y is None:
+                            continue
+                        rec = tu.recon_y.astype(np.int32)
+                        pred = tu.prediction_y.astype(np.int32)
+                        resid = tu.residual_y.astype(np.int32)
+                        expected = np.clip(pred + resid, 0, 255)
+                        assert np.array_equal(rec, expected), (
+                            f"TU at ({tu.x},{tu.y}): recon != clip(pred+resid)"
+                        )

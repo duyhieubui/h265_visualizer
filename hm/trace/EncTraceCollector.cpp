@@ -13,6 +13,7 @@
 
 #include <string>
 #include <vector>
+#include <ctime>
 
 namespace trace {
 
@@ -207,6 +208,12 @@ PictureData collectEncPicture(TComPic* pcPic) {
     pic.width = pcSlice->getSPS()->getPicWidthInLumaSamples();
     pic.height = pcSlice->getSPS()->getPicHeightInLumaSamples();
     pic.bit_depth = pcSlice->getSPS()->getBitDepth(CHANNEL_TYPE_LUMA);
+    {
+        time_t now = time(NULL);
+        char buf[64];
+        strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", localtime(&now));
+        pic.creation_date = buf;
+    }
     return pic;
 }
 

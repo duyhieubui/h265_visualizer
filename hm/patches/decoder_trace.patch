@@ -84,3 +84,38 @@
 # 10. TDecCu::xCopyToPic (TDecCu.h:117)
 #     After reconstruction is copied to picture:
 #       traceWriter.writeReconstruction(samples);
+#
+# === Prediction sample capture (implemented) ===
+#
+# Prediction samples are transient in HM — written into the reconstruction
+# YUV buffers (m_ppcYuvReco) and overwritten by residual addition. They are
+# captured into a per-CTU stash (TracePrediction.h) at reconstruction time
+# and attached to TUData by the collector.
+#
+#   TDecSlice::decompressSlice()  — trace::beginCTU() before decompressCtu,
+#                                   trace::endCTU() after collectCTU
+#   TDecCu::xReconInter()         — trace::capturePrediction() after
+#                                   motionCompensation (before addClip)
+#   TDecCu::xIntraRecBlk()        — trace::capturePrediction() after
+#                                   predIntraAng (before reconstruction loop)
+#
+# TUData gains prediction_y/cb/cr (int16 arrays), encoded by
+# TraceWriter.cpp encode_tu (map header 19 -> 22).
+#
+# === Lazy header write (implemented) ===
+#
+# The decoder writes the trace header before the SPS is parsed, so width/
+# height were 0. TraceWriter now defers the header flush to the first
+# writePicture(); TDecSlice::decompressSlice() fills SPS-based fields
+# (width, height, bit_depth, chroma_format, creation_date) via
+# traceWriter().writeHeader() on every slice — only the first call flushes.
+# TAppDecTop::xInitDecLib() sets metadata (version/mode/bitstream_hash) via
+# traceWriter().setMetadata(). PictureData gains a creation_date field
+# (encode_picture map header 9 -> 10).
+#
+# === Prediction assembly for RQT-split intra CUs (implemented) ===
+#
+# Intra CUs with transform splits produce one captured prediction block per
+# sub-TU; the collector models a single TU per leaf CU. getPrediction() now
+# falls back to assembling the CU region from captured sub-blocks that tile
+# it exactly (no overlap, full coverage).
