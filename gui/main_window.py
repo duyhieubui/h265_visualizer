@@ -432,10 +432,11 @@ class MainWindow(QMainWindow):
             self.reference_panel.show_pu(block)
             cu = self._find_parent_cu(block)
             if cu is not None:
-                self.prediction_panel.show_pu(block, cu)
+                tu = self._find_tu_for_block(cu, block)
+                self.prediction_panel.show_pu(block, cu, tu=tu, picture=self._picture)
                 self._show_transform_for_cu(cu)
             else:
-                self.prediction_panel.show_pu(block)
+                self.prediction_panel.show_pu(block, picture=self._picture)
                 self.transform_panel.show_empty()
                 self.coefficient_panel.show_empty()
             self.search_panel.show_empty()
@@ -451,7 +452,7 @@ class MainWindow(QMainWindow):
                 self.coefficient_panel.show_tu(
                     block, qp=cu.qp, pred_mode=cu.pred_mode, bit_depth=bit_depth
                 )
-                self._show_prediction_for_cu(cu)
+                self._show_prediction_for_cu(cu, tu=block)
                 if cu.mode_candidates:
                     self.search_panel.show_candidates(cu.mode_candidates)
                 else:
@@ -464,13 +465,26 @@ class MainWindow(QMainWindow):
                 self.search_panel.show_empty()
             self.reconstruction_panel.show_block(bx, by, bw, bh)
 
-    def _show_prediction_for_cu(self, cu: CU) -> None:
+    def _show_prediction_for_cu(self, cu: CU, tu: TU | None = None) -> None:
         if cu.pus:
-            self.prediction_panel.show_pu(cu.pus[0], cu)
+            self.prediction_panel.show_pu(
+                cu.pus[0], cu, tu=tu, picture=self._picture
+            )
             self.reference_panel.show_pu(cu.pus[0])
         else:
             self.prediction_panel.show_empty()
             self.reference_panel.show_empty()
+
+    def _find_tu_for_block(self, cu: CU, block) -> TU | None:
+        """Find the TU whose region contains the block's center point."""
+        if not cu.tus:
+            return None
+        cx = block.x + block.width // 2
+        cy = block.y + block.height // 2
+        for tu in cu.tus:
+            if tu.x <= cx < tu.x + tu.width and tu.y <= cy < tu.y + tu.height:
+                return tu
+        return cu.tus[0]
 
     def _show_transform_for_cu(self, cu: CU) -> None:
         if cu.tus:

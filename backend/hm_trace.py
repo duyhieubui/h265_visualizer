@@ -280,11 +280,71 @@ def trace_dict_to_ctu(d: dict[str, Any], source: DataSource = DataSource.DECODER
     )
 
 
+def _iter_leaf_cus(cus: list[CU]) -> list[CU]:
+    """Flatten a CU tree depth-first into leaf CUs (the ones with TUs)."""
+    leaves: list[CU] = []
+    for cu in cus:
+        if cu.children:
+            leaves.extend(_iter_leaf_cus(cu.children))
+        else:
+            leaves.append(cu)
+    return leaves
+
+
+def assemble_reconstruction_planes(pic: Picture) -> Picture:
+    """Fill Picture.reconstructed_y from per-TU recon samples when missing.
+
+    The decoder trace stores reconstruction samples per TU (captured before
+    the loop filter, so exactly the samples intra prediction reads). TUs tile
+    the picture, so the luma plane can be reassembled from them. The plane is
+    committed only when the picture is fully covered; otherwise it is left
+    unset so consumers fall back to the YUV file or mark data unavailable.
+
+    Chroma planes are not assembled: for 4x4 luma TUs the chroma TU steps up
+    to its parent, so a TU's recon_cb belongs to a larger region than its
+    luma coordinates imply (see TraceCollector::collectTU).
+    """
+    if pic.reconstructed_y is not None or not pic.ctus:
+        return pic
+    if pic.height <= 0 or pic.width <= 0:
+        return pic
+
+    plane = np.full((pic.height, pic.width), np.nan, dtype=np.float64)
+    covered = np.zeros((pic.height, pic.width), dtype=bool)
+    for ctu in pic.ctus:
+        for cu in _iter_leaf_cus(ctu.cus):
+            for tu in cu.tus:
+                recon = tu.recon_y
+                if recon is None:
+                    continue
+                recon = np.asarray(recon)
+                if recon.ndim != 2:
+                    continue
+                r_h, r_w = recon.shape
+                if r_h <= 0 or r_w <= 0:
+                    continue
+                x0 = max(0, tu.x)
+                y0 = max(0, tu.y)
+                x1 = min(pic.width, tu.x + r_w)
+                y1 = min(pic.height, tu.y + r_h)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                plane[y0:y1, x0:x1] = recon[
+                    y0 - tu.y : y1 - tu.y, x0 - tu.x : x1 - tu.x
+                ]
+                covered[y0:y1, x0:x1] = True
+
+    if covered.all():
+        dtype = np.uint8 if pic.bit_depth <= 8 else np.int16
+        pic.reconstructed_y = plane.astype(dtype)
+    return pic
+
+
 def trace_dict_to_picture(
     d: dict[str, Any],
     source: DataSource = DataSource.DECODER_TRACE,
 ) -> Picture:
-    return Picture(
+    pic = Picture(
         poc=d["poc"],
         temporal_id=d.get("temporal_id", 0),
         slice_type=d.get("slice_type", "UNKNOWN"),
@@ -299,6 +359,7 @@ def trace_dict_to_picture(
         slice_index=d.get("slice_index", 0),
         source=source,
     )
+    return assemble_reconstruction_planes(pic)
 
 
 @dataclass

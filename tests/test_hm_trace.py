@@ -9,6 +9,7 @@ from backend.dummy_hierarchy import generate_dummy_picture
 from backend.hm_trace import (
     SCHEMA_VERSION,
     ModeCandidate,
+    assemble_reconstruction_planes,
     ctu_to_trace_dict,
     cu_to_trace_dict,
     picture_to_trace_dict,
@@ -163,6 +164,106 @@ class TestPictureRoundtrip:
         pic2 = trace_dict_to_picture(d)
         assert pic2.reconstructed_y is not None
         assert np.array_equal(pic2.reconstructed_y, pic.reconstructed_y)
+
+
+class TestAssembleReconstructionPlanes:
+    def test_full_coverage_assembly(self):
+        # 8x8 picture, four 4x4 TUs tiling it with known recon values.
+        tus = []
+        for ty in range(0, 8, 4):
+            for tx in range(0, 8, 4):
+                recon = np.full((4, 4), ty * 8 + tx, dtype=np.int16)
+                tus.append(TU(x=tx, y=ty, width=4, height=4, cbf_y=1, recon_y=recon))
+        cu = CU(
+            x=0, y=0, width=8, height=8, depth=0, qp=26,
+            pred_mode="INTRA", tus=tus,
+        )
+        ctu = CTU(address=0, x=0, y=0, width=8, height=8, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="I",
+            width=8, height=8, bit_depth=8, ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        assemble_reconstruction_planes(pic)
+        assert pic.reconstructed_y is not None
+        assert pic.reconstructed_y.dtype == np.uint8
+        for ty in range(0, 8, 4):
+            for tx in range(0, 8, 4):
+                assert pic.reconstructed_y[ty, tx] == ty * 8 + tx
+                assert pic.reconstructed_y[ty + 1, tx + 1] == ty * 8 + tx
+
+    def test_partial_coverage_left_unset(self):
+        # Only one TU covers the 8x8 picture -> not fully covered -> stays None.
+        tu = TU(
+            x=0, y=0, width=4, height=4, cbf_y=1,
+            recon_y=np.zeros((4, 4), dtype=np.int16),
+        )
+        cu = CU(
+            x=0, y=0, width=8, height=8, depth=0, qp=26,
+            pred_mode="INTRA", tus=[tu],
+        )
+        ctu = CTU(address=0, x=0, y=0, width=8, height=8, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="I",
+            width=8, height=8, bit_depth=8, ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        assemble_reconstruction_planes(pic)
+        assert pic.reconstructed_y is None
+
+    def test_existing_plane_untouched(self):
+        pic = generate_dummy_picture(16, 16, ctu_size=16)
+        pic.reconstructed_y = np.full((16, 16), 9, dtype=np.uint8)
+        assemble_reconstruction_planes(pic)
+        assert pic.reconstructed_y is not None
+        assert (pic.reconstructed_y == 9).all()
+
+    def test_nested_cu_tree_full_coverage(self):
+        # Recon lives on TUs of nested leaf CUs; both halves tile the picture.
+        left = CU(
+            x=0, y=0, width=8, height=16, depth=1, qp=27, pred_mode="INTRA",
+            tus=[TU(x=0, y=0, width=8, height=16, cbf_y=1,
+                    recon_y=np.full((16, 8), 1, dtype=np.int16))],
+        )
+        right = CU(
+            x=8, y=0, width=8, height=16, depth=1, qp=27, pred_mode="INTRA",
+            tus=[TU(x=8, y=0, width=8, height=16, cbf_y=1,
+                    recon_y=np.full((16, 8), 2, dtype=np.int16))],
+        )
+        parent = CU(
+            x=0, y=0, width=16, height=16, depth=0, qp=26,
+            pred_mode="INTRA", children=[left, right],
+        )
+        ctu = CTU(address=0, x=0, y=0, width=16, height=16, cus=[parent])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="I",
+            width=16, height=16, bit_depth=8, ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        assemble_reconstruction_planes(pic)
+        assert pic.reconstructed_y is not None
+        assert (pic.reconstructed_y[:, :8] == 1).all()
+        assert (pic.reconstructed_y[:, 8:] == 2).all()
+
+    def test_edge_clipping(self):
+        # TU extends past the picture edge (padding) must be clipped.
+        tu = TU(
+            x=6, y=6, width=8, height=8, cbf_y=1,
+            recon_y=np.full((8, 8), 7, dtype=np.int16),
+        )
+        cu = CU(
+            x=6, y=6, width=8, height=8, depth=0, qp=26,
+            pred_mode="INTRA", tus=[tu],
+        )
+        ctu = CTU(address=0, x=0, y=0, width=8, height=8, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="I",
+            width=8, height=8, bit_depth=8, ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        assemble_reconstruction_planes(pic)
+        # Covered region is 8x8 at (6,6) clipped to 2x2 at (6,6) -> not full.
+        assert pic.reconstructed_y is None
 
 
 class TestModeCandidate:

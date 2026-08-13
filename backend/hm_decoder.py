@@ -187,7 +187,11 @@ class HMDecoderBackend(CodecBackend):
             else DataSource.DECODER_TRACE
         )
         pic = trace_dict_to_picture(raw, source)
-        if pic.reconstructed_y is None and self._yuv_data is not None:
+        if (
+            pic.reconstructed_y is None
+            or pic.reconstructed_cb is None
+            or pic.reconstructed_cr is None
+        ) and self._yuv_data is not None:
             self._attach_yuv(pic, index)
         return pic
 
@@ -230,9 +234,12 @@ class HMDecoderBackend(CodecBackend):
         )
         if result is not None:
             y, cb, cr = result
-            pic.reconstructed_y = y
-            pic.reconstructed_cb = cb
-            pic.reconstructed_cr = cr
+            if pic.reconstructed_y is None:
+                pic.reconstructed_y = y
+            if pic.reconstructed_cb is None:
+                pic.reconstructed_cb = cb
+            if pic.reconstructed_cr is None:
+                pic.reconstructed_cr = cr
 
     def close(self) -> None:
         if self._trace_reader is not None:
