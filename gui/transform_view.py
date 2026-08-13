@@ -15,8 +15,12 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
+    QHeaderView,
     QLabel,
     QScrollArea,
+    QTableWidget,
+    QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -86,6 +90,14 @@ class TransformPanel(QWidget):
         scroll.setWidgetResizable(True)
         layout.addWidget(scroll)
 
+        self._matrix_tabs = QTabWidget()
+        self._matrix_table = QTableWidget()
+        self._matrix_table.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
+        self._matrix_tabs.addTab(self._matrix_table, "Matrix values")
+        layout.addWidget(self._matrix_tabs)
+
         self._stats_label = QLabel("")
         layout.addWidget(self._stats_label)
 
@@ -104,6 +116,9 @@ class TransformPanel(QWidget):
         self._source_label.setText("N/A")
         self._image_label.setText("No transform data")
         self._image_label.setPixmap(QPixmap())
+        self._matrix_table.clear()
+        self._matrix_table.setRowCount(0)
+        self._matrix_table.setColumnCount(0)
         self._stats_label.setText("")
 
     def _update_info(self) -> None:
@@ -128,10 +143,14 @@ class TransformPanel(QWidget):
         if arr is None:
             self._image_label.setText("Not available")
             self._image_label.setPixmap(QPixmap())
+            self._matrix_table.clear()
+            self._matrix_table.setRowCount(0)
+            self._matrix_table.setColumnCount(0)
             self._stats_label.setText("")
             return
 
         self._display_array(arr)
+        self._display_matrix(arr)
         self._update_stats(arr)
 
     def _get_stage_array(self, stage: int, comp: int) -> np.ndarray | None:
@@ -198,6 +217,16 @@ class TransformPanel(QWidget):
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
+
+    def _display_matrix(self, arr: np.ndarray) -> None:
+        h, w = arr.shape
+        self._matrix_table.setRowCount(h)
+        self._matrix_table.setColumnCount(w)
+        for r in range(h):
+            for c in range(w):
+                item = QTableWidgetItem(str(arr[r, c]))
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self._matrix_table.setItem(r, c, item)
 
     def _update_stats(self, arr: np.ndarray) -> None:
         non_zero = int((arr != 0).sum())

@@ -9,19 +9,14 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
     QGroupBox,
-    QHeaderView,
     QLabel,
     QScrollArea,
-    QTableWidget,
-    QTableWidgetItem,
-    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from model.cu import CU
 from model.pu import PU
-from model.tu import TU
 
 _INTRA_MODE_NAMES: dict[int, str] = {
     0: "Planar",
@@ -155,14 +150,6 @@ class PredictionPanel(QWidget):
         self._image_label.setStyleSheet("background-color: #1e1e1e;")
         layout.addWidget(self._image_label)
 
-        self._coeff_tabs = QTabWidget()
-        self._coeff_table = QTableWidget()
-        self._coeff_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
-        )
-        self._coeff_tabs.addTab(self._coeff_table, "Matrix values")
-        layout.addWidget(self._coeff_tabs)
-
         self._stats_label = QLabel("")
         layout.addWidget(self._stats_label)
 
@@ -171,7 +158,6 @@ class PredictionPanel(QWidget):
         self._cu = cu
         self._update_info()
         self._update_image()
-        self._update_matrix()
 
     def show_empty(self) -> None:
         self._pu = None
@@ -188,9 +174,6 @@ class PredictionPanel(QWidget):
         self._source_label.setText("Data source: N/A")
         self._image_label.setText("No prediction data")
         self._image_label.setPixmap(QPixmap())
-        self._coeff_table.clear()
-        self._coeff_table.setRowCount(0)
-        self._coeff_table.setColumnCount(0)
         self._stats_label.setText("")
 
     def _update_info(self) -> None:
@@ -266,39 +249,6 @@ class PredictionPanel(QWidget):
             return
 
         self._display_array(pred)
-
-    def _update_matrix(self) -> None:
-        if self._cu is None or not self._cu.tus:
-            self._coeff_table.clear()
-            self._coeff_table.setRowCount(0)
-            self._coeff_table.setColumnCount(0)
-            self._stats_label.setText("")
-            return
-
-        tu = self._cu.tus[0]
-        arr = tu.coeff_y
-        if arr is None:
-            self._coeff_table.clear()
-            self._coeff_table.setRowCount(0)
-            self._coeff_table.setColumnCount(0)
-            self._stats_label.setText("No coefficient data")
-            return
-
-        h, w = arr.shape
-        self._coeff_table.setRowCount(h)
-        self._coeff_table.setColumnCount(w)
-        for r in range(h):
-            for c in range(w):
-                item = QTableWidgetItem(str(arr[r, c]))
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self._coeff_table.setItem(r, c, item)
-
-        non_zero = int((arr != 0).sum())
-        total = arr.size
-        self._stats_label.setText(
-            f"Shape: {arr.shape} | Min: {arr.min()} | Max: {arr.max()} | "
-            f"Non-zero: {non_zero}/{total} ({100*non_zero//max(1,total)}%)"
-        )
 
     def _display_array(self, arr: np.ndarray) -> None:
         if arr.ndim == 2:
