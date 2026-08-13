@@ -43,6 +43,27 @@ void capturePrediction(Int x, Int y, Int width, Int height,
 bool getPrediction(Int x, Int y, Int width, Int height,
                    ComponentID compID, std::vector<int16_t>& out);
 
+// Copy per-TU decoded data into the stash. Both the quantized coefficients
+// and the inverse-transformed residual are transient during reconstruction,
+// so they are captured at the exact TU leaf sites (TDecCu::xIntraRecBlk and
+// TComTrQuant::invRecurTransformNxN) where HM holds the precise pointers.
+//   x, y            — absolute position of the block, in the component's sample space
+//   width, height   — size of the block, in the component's sample space
+//   compID          — COMPONENT_Y / COMPONENT_Cb / COMPONENT_Cr
+//   coeff           — pointer to the TU's quantized coefficients (raster order),
+//                     or NULL if the TU has no residual (cbf == 0)
+//   residual, stride — inverse-transformed residual sample array
+void captureTU(Int x, Int y, Int width, Int height,
+               ComponentID compID, const TCoeff* coeff,
+               const Pel* residual, Int residualStride);
+
+// Look up captured per-TU data for a region (component coords).
+// Returns false if no matching block was captured. coeffOut is empty when
+// the TU has no residual (cbf == 0).
+bool getTUData(Int x, Int y, Int width, Int height,
+               ComponentID compID, std::vector<int32_t>& coeffOut,
+               std::vector<int16_t>& residualOut);
+
 } // namespace trace
 
 #endif // TRACE_PREDICTION_H

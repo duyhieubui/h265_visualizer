@@ -102,6 +102,33 @@
 # TUData gains prediction_y/cb/cr (int16 arrays), encoded by
 # TraceWriter.cpp encode_tu (map header 19 -> 22).
 #
+# === Per-TU coefficient + residual capture (implemented) ===
+#
+# Quantized coefficients and the inverse-transformed residual are likewise
+# transient; the trace collector no longer reverse-engineers the HM
+# coefficient-buffer layout. Instead they are captured at the exact TU leaf
+# sites where HM holds the precise pointers (raster-order coeffs via
+# getCoefficientOffset, residual after invTransform + cross-component
+# prediction):
+#
+#   TDecCu::xIntraRecBlk()        — trace::captureTU() after the inverse
+#                                   transform (post-CCP), intra path
+#   TComTrQuant::invRecurTransformNxN() — trace::captureTU() at the TU leaf
+#                                   (post-CCP), inter path
+#
+# TUData.coeff_y/cb/cr come from these captured TCoeff pointers, and
+# TUData.residual_y/cb/cr hold the captured inverse-transformed residual.
+#
+# === Transform-quadtree collection (implemented) ===
+#
+# The collector models one TU per actual transform block by recursing HM's
+# transform tree (TraceCollector.cpp collectTU), mirroring TComTURecurse: a
+# node at relative depth d is a leaf iff getTransformIdx(nodePartIdx) == d,
+# otherwise it quad-splits. This handles asymmetric RQT (different split
+# depths in different branches), which a uniform (cuSize >> trDepth) model
+# cannot. Chroma step-up (4x4 luma TU -> parent-sized chroma TU) is attached
+# to the first leaf of the stepped-up parent group.
+#
 # === Lazy header write (implemented) ===
 #
 # The decoder writes the trace header before the SPS is parsed, so width/

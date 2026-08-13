@@ -31,6 +31,30 @@ std::vector<PredictionBlock> g_predictionBlocks;
 bool g_predictionCaptureActive = false;
 }
 
+// Per-TU decoded data stash (quantized coefficients + inverse-transformed
+// residual), captured at the TU leaf sites in TDecCu/TComTrQuant. Same
+// lifetime and keying as the prediction stash.
+namespace {
+struct TUBlock {
+    Int x, y, width, height;
+    ComponentID comp;
+    std::vector<int32_t> coeff;
+    std::vector<int16_t> residual;
+};
+
+std::vector<TUBlock> g_tuBlocks;
+}
+
+static const TUBlock* findTUBlock(Int x, Int y, Int width, Int height, ComponentID comp) {
+    for (size_t i = 0; i < g_tuBlocks.size(); i++) {
+        const TUBlock& b = g_tuBlocks[i];
+        if (b.x == x && b.y == y && b.width == width && b.height == height && b.comp == comp) {
+            return &b;
+        }
+    }
+    return NULL;
+}
+
 static const PredictionBlock* findPredictionBlock(Int x, Int y, Int width, Int height, ComponentID comp) {
     for (size_t i = 0; i < g_predictionBlocks.size(); i++) {
         const PredictionBlock& b = g_predictionBlocks[i];
@@ -43,12 +67,14 @@ static const PredictionBlock* findPredictionBlock(Int x, Int y, Int width, Int h
 
 void beginCTU(Int x, Int y, Int width, Int height) {
     g_predictionBlocks.clear();
+    g_tuBlocks.clear();
     g_predictionCaptureActive = true;
 }
 
 void endCTU() {
     g_predictionCaptureActive = false;
     g_predictionBlocks.clear();
+    g_tuBlocks.clear();
 }
 
 void capturePrediction(Int x, Int y, Int width, Int height,
@@ -111,6 +137,47 @@ bool getPrediction(Int x, Int y, Int width, Int height,
     return true;
 }
 
+void captureTU(Int x, Int y, Int width, Int height,
+               ComponentID compID, const TCoeff* coeff,
+               const Pel* residual, Int residualStride) {
+    if (!g_predictionCaptureActive) return;
+    if (width <= 0 || height <= 0) return;
+    TUBlock blk;
+    blk.x = x;
+    blk.y = y;
+    blk.width = width;
+    blk.height = height;
+    blk.comp = compID;
+    if (coeff) {
+        blk.coeff.reserve((size_t)width * (size_t)height);
+        for (Int i = 0; i < width * height; i++) {
+            blk.coeff.push_back(static_cast<int32_t>(coeff[i]));
+        }
+    }
+    if (residual) {
+        blk.residual.reserve((size_t)width * (size_t)height);
+        for (Int row = 0; row < height; row++) {
+            const Pel* resiRow = residual + (size_t)row * residualStride;
+            for (Int col = 0; col < width; col++) {
+                blk.residual.push_back(static_cast<int16_t>(resiRow[col]));
+            }
+        }
+    }
+    g_tuBlocks.push_back(blk);
+}
+
+bool getTUData(Int x, Int y, Int width, Int height,
+               ComponentID compID, std::vector<int32_t>& coeffOut,
+               std::vector<int16_t>& residualOut) {
+    const TUBlock* b = findTUBlock(x, y, width, height, compID);
+    if (b) {
+        coeffOut = b->coeff;
+        residualOut = b->residual;
+        return true;
+    }
+    return false;
+}
+
 static std::string predModeToString(PredMode mode) {
     switch (mode) {
         case MODE_INTRA: return "INTRA";
@@ -147,6 +214,140 @@ static std::string nalTypeToString(NalUnitType type) {
         case NAL_UNIT_CODED_SLICE_IDR_N_LP:   return "IDR_N_LP";
         case NAL_UNIT_CODED_SLICE_CRA:         return "CRA";
         default: return "OTHER";
+    }
+}
+
+// Recursively collect the transform quadtree of a leaf CU, one TU per actual
+// transform block. Mirrors HM's transform tree (TComTURecurse): a node at
+// relative depth d is a leaf iff getTransformIdx(nodePartIdx) == d, otherwise
+// it quad-splits into four children. Asymmetric RQT — different split depths
+// in different branches — is handled naturally.
+static void collectTU(TComDataCU* pCtu,
+                      const TComPicYuv* recYuv,
+                      const Pel* recLuma, const Pel* recCb, const Pel* recCr,
+                      Int stride, Int strideC,
+                      UInt partIdx,       // node top-left partition (z-scan, 4x4 units)
+                      Int nodeX, Int nodeY,   // node top-left luma frame coords
+                      UInt size,          // node luma size
+                      UInt depthRel,      // relative transform depth
+                      UInt siblingIdx,    // 0..3 index within the parent node
+                      UInt parentPartIdx, Int parentX, Int parentY, UInt parentSize,
+                      std::vector<TUData>& out) {
+    const Bool isLeaf = (size <= 4) || (pCtu->getTransformIdx(partIdx) == depthRel);
+    if (isLeaf) {
+        TUData tu;
+        tu.x = nodeX;
+        tu.y = nodeY;
+        tu.width = size;
+        tu.height = size;
+        tu.cbf_y = pCtu->getCbf(partIdx, COMPONENT_Y, depthRel);
+
+        // Chroma geometry. The chroma TU is half the luma size; a 4x4 luma TU
+        // (4:2:0/4:2:2) steps the chroma TU up to its parent, coded once.
+        const ChromaFormat chFmt = pCtu->getPic()->getChromaFormat();
+        const UInt csx = ::getComponentScaleX(COMPONENT_Cb, chFmt);
+        const UInt csy = ::getComponentScaleY(COMPONENT_Cb, chFmt);
+        Bool hasChroma = true;
+        Int chromaW = (Int)(size >> csx);
+        Int chromaH = (Int)(size >> csy);
+        Int chromaX = nodeX >> csx;
+        Int chromaY = nodeY >> csy;
+        UInt chromaPartIdx = partIdx;
+        UInt chromaCbfDepth = depthRel;
+        if (chromaW < 4 || chromaH < 4) {
+            hasChroma = (siblingIdx == 0);
+            chromaW = (Int)(parentSize >> csx);
+            chromaH = (Int)(parentSize >> csy);
+            chromaX = parentX >> csx;
+            chromaY = parentY >> csy;
+            chromaPartIdx = parentPartIdx;
+            chromaCbfDepth = (depthRel > 0) ? (depthRel - 1) : 0;
+        }
+        if (hasChroma && chromaW > 0 && chromaH > 0) {
+            tu.cbf_cb = pCtu->getCbf(chromaPartIdx, COMPONENT_Cb, chromaCbfDepth);
+            tu.cbf_cr = pCtu->getCbf(chromaPartIdx, COMPONENT_Cr, chromaCbfDepth);
+        }
+
+        // Coefficients and inverse-transformed residual, captured at the TU
+        // leaf sites (exact HM pointers) — no buffer-layout reconstruction.
+        std::vector<int32_t> coeffTmp;
+        std::vector<int16_t> resiTmp;
+        if (getTUData(nodeX, nodeY, (Int)size, (Int)size, COMPONENT_Y, coeffTmp, resiTmp)) {
+            tu.coeff_y = coeffTmp;
+            tu.residual_y = resiTmp;
+        }
+        if (hasChroma && chromaW > 0 && chromaH > 0) {
+            if (getTUData(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cb, coeffTmp, resiTmp)) {
+                tu.coeff_cb = coeffTmp;
+                tu.residual_cb = resiTmp;
+            }
+            if (getTUData(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cr, coeffTmp, resiTmp)) {
+                tu.coeff_cr = coeffTmp;
+                tu.residual_cr = resiTmp;
+            }
+        }
+
+        // Reconstruction samples from the decoded picture
+        if (recLuma) {
+            for (Int row = 0; row < (Int)size; row++) {
+                for (Int col = 0; col < (Int)size; col++) {
+                    tu.recon_y.push_back(
+                        static_cast<int16_t>(recLuma[(nodeY + row) * stride + (nodeX + col)])
+                    );
+                }
+            }
+        }
+        if (hasChroma && chromaW > 0 && chromaH > 0) {
+            if (recCb) {
+                for (Int row = 0; row < chromaH; row++) {
+                    for (Int col = 0; col < chromaW; col++) {
+                        tu.recon_cb.push_back(
+                            static_cast<int16_t>(recCb[(chromaY + row) * strideC + (chromaX + col)])
+                        );
+                    }
+                }
+            }
+            if (recCr) {
+                for (Int row = 0; row < chromaH; row++) {
+                    for (Int col = 0; col < chromaW; col++) {
+                        tu.recon_cr.push_back(
+                            static_cast<int16_t>(recCr[(chromaY + row) * strideC + (chromaX + col)])
+                        );
+                    }
+                }
+            }
+        }
+
+        // Prediction samples captured during reconstruction
+        std::vector<int16_t> pred;
+        if (getPrediction(nodeX, nodeY, (Int)size, (Int)size, COMPONENT_Y, pred)) {
+            tu.prediction_y = pred;
+        }
+        if (hasChroma && chromaW > 0 && chromaH > 0) {
+            if (getPrediction(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cb, pred)) {
+                tu.prediction_cb = pred;
+            }
+            if (getPrediction(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cr, pred)) {
+                tu.prediction_cr = pred;
+            }
+        }
+
+        out.push_back(tu);
+        return;
+    }
+
+    // Quad-split into four children (TL, TR, BL, BR).
+    const UInt numParts = (size / 4) * (size / 4);
+    const UInt childPartStride = numParts / 4;
+    const UInt childSize = size / 2;
+    const Int half = (Int)childSize;
+    for (UInt i = 0; i < 4; i++) {
+        const Int dx = (i % 2) ? half : 0;
+        const Int dy = (i / 2) ? half : 0;
+        collectTU(pCtu, recYuv, recLuma, recCb, recCr, stride, strideC,
+                  partIdx + i * childPartStride,
+                  nodeX + dx, nodeY + dy, childSize, depthRel + 1, i,
+                  partIdx, nodeX, nodeY, size, out);
     }
 }
 
@@ -350,149 +551,22 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
         }
     }
 
-    // Collect TU info (simplified — one TU per leaf CU)
-    TUData tu;
-    tu.x = cu.x;
-    tu.y = cu.y;
-    tu.width = cu.width;
-    tu.height = cu.height;
-    tu.cbf_y = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Y);
-    tu.cbf_cb = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cb);
-    tu.cbf_cr = pCtu->getCbf(uiAbsPartIdx, COMPONENT_Cr);
+    // Collect TU info — one TU per actual transform block, recursing the
+    // transform quadtree (handles asymmetric RQT). Coeff/residual/recon/pred
+    // are looked up from the capture stashes or the decoded picture.
+    const UInt cuSize = cu.width;
 
-    // Extract quantized coefficients for this TU
-    // The coefficient buffer in HM is a flat array covering the entire CTU.
-    // For luma: coefficients are stored in raster-scan order of min-CU blocks,
-    // each min-CU block having (minCUSize^2) coefficients.
-    // The offset for a block at (x, y) within the CTU is:
-    //   (y / minCUSize) * (ctuWidth / minCUSize) * (minCUSize^2)
-    //   + (x / minCUSize) * (minCUSize^2)
-    {
-        const TComSPS* sps = pCtu->getSlice()->getSPS();
-        const Int minCUSize = (1 << sps->getLog2MinCodingBlockSize());
-        const Int ctuWidth = sps->getMaxCUWidth();
-        const Int coeffBufSize = ctuWidth * ctuWidth;
+    TComPic* pic = pCtu->getPic();
+    TComPicYuv* recYuv = pic ? pic->getPicYuvRec() : NULL;
+    const Pel* recLuma = recYuv ? recYuv->getAddr(COMPONENT_Y) : NULL;
+    const Pel* recCb = recYuv ? recYuv->getAddr(COMPONENT_Cb) : NULL;
+    const Pel* recCr = recYuv ? recYuv->getAddr(COMPONENT_Cr) : NULL;
+    const Int stride = recYuv ? recYuv->getStride(COMPONENT_Y) : 0;
+    const Int strideC = recYuv ? recYuv->getStride(COMPONENT_Cb) : 0;
 
-        // Block position relative to CTU origin
-        const Int blkX = cu.x - pCtu->getCUPelX();
-        const Int blkY = cu.y - pCtu->getCUPelY();
-
-        // Number of min-CU blocks per row in the CTU
-        const Int minCUPerRow = ctuWidth / minCUSize;
-        const Int minCUBlockSize = minCUSize * minCUSize;
-
-        // Block position relative to CTU origin
-        const Int blkInMinCU_X = blkX / minCUSize;
-        const Int blkInMinCU_Y = blkY / minCUSize;
-
-        // Luma coefficients
-        if (tu.cbf_y) {
-            TCoeff* coeffY = pCtu->getCoeff(COMPONENT_Y);
-            Int numCoeffs = cu.width * cu.height;
-            // Offset: start at the top-left min-CU block of this CU
-            Int coeffOffset = (blkInMinCU_Y * minCUPerRow + blkInMinCU_X) * minCUBlockSize;
-            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= coeffBufSize) {
-                tu.coeff_y.assign(coeffY + coeffOffset, coeffY + coeffOffset + numCoeffs);
-            }
-        }
-
-        // Chroma coefficients (4:2:0 — half size in each dimension)
-        const Int chromaWidth = cu.width >> 1;
-        const Int chromaHeight = cu.height >> 1;
-        const Int chromaBufSize = (ctuWidth >> 1) * (ctuWidth >> 1);
-        const Int minChromaSize = (minCUSize >> 1) < 1 ? 1 : (minCUSize >> 1);
-        const Int minChromaBlock = minChromaSize * minChromaSize;
-        const Int minChromaPerRow = (ctuWidth >> 1) / minChromaSize;
-        const Int chromaBlkX = (blkX >> 1) / minChromaSize;
-        const Int chromaBlkY = (blkY >> 1) / minChromaSize;
-
-        if (tu.cbf_cb && chromaWidth > 0) {
-            TCoeff* coeffCb = pCtu->getCoeff(COMPONENT_Cb);
-            Int numCoeffs = chromaWidth * chromaHeight;
-            Int coeffOffset = (chromaBlkY * minChromaPerRow + chromaBlkX) * minChromaBlock;
-            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
-                tu.coeff_cb.assign(coeffCb + coeffOffset, coeffCb + coeffOffset + numCoeffs);
-            }
-        }
-        if (tu.cbf_cr && chromaWidth > 0) {
-            TCoeff* coeffCr = pCtu->getCoeff(COMPONENT_Cr);
-            Int numCoeffs = chromaWidth * chromaHeight;
-            Int coeffOffset = (chromaBlkY * minChromaPerRow + chromaBlkX) * minChromaBlock;
-            if (coeffOffset >= 0 && coeffOffset + numCoeffs <= chromaBufSize) {
-                tu.coeff_cr.assign(coeffCr + coeffOffset, coeffCr + coeffOffset + numCoeffs);
-            }
-        }
-    }
-
-    // Collect reconstruction samples from the decoded picture
-    {
-        TComPic* pic = pCtu->getPic();
-        if (pic) {
-            TComPicYuv* recYuv = pic->getPicYuvRec();
-            if (recYuv) {
-                Int stride = recYuv->getStride(COMPONENT_Y);
-                Int strideC = recYuv->getStride(COMPONENT_Cb);
-
-                // Luma reconstruction
-                if (tu.width > 0 && tu.height > 0) {
-                    const Pel* recLuma = recYuv->getAddr(COMPONENT_Y);
-                    if (recLuma) {
-                        for (Int row = 0; row < tu.height; row++) {
-                            for (Int col = 0; col < tu.width; col++) {
-                                tu.recon_y.push_back(
-                                    static_cast<int16_t>(recLuma[(tu.y + row) * stride + (tu.x + col)])
-                                );
-                            }
-                        }
-                    }
-                }
-
-                // Chroma reconstruction (4:2:0)
-                Int chromaW = tu.width >> 1;
-                Int chromaH = tu.height >> 1;
-                if (chromaW > 0 && chromaH > 0) {
-                    const Pel* recCb = recYuv->getAddr(COMPONENT_Cb);
-                    const Pel* recCr = recYuv->getAddr(COMPONENT_Cr);
-                    Int chromaX = tu.x >> 1;
-                    Int chromaY = tu.y >> 1;
-                    if (recCb) {
-                        for (Int row = 0; row < chromaH; row++) {
-                            for (Int col = 0; col < chromaW; col++) {
-                                tu.recon_cb.push_back(
-                                    static_cast<int16_t>(recCb[(chromaY + row) * strideC + (chromaX + col)])
-                                );
-                            }
-                        }
-                    }
-                    if (recCr) {
-                        for (Int row = 0; row < chromaH; row++) {
-                            for (Int col = 0; col < chromaW; col++) {
-                                tu.recon_cr.push_back(
-                                    static_cast<int16_t>(recCr[(chromaY + row) * strideC + (chromaX + col)])
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Collect prediction samples captured during reconstruction
-    {
-        std::vector<int16_t> pred;
-        if (getPrediction(tu.x, tu.y, tu.width, tu.height, COMPONENT_Y, pred)) {
-            tu.prediction_y = pred;
-        }
-        if (getPrediction(tu.x >> 1, tu.y >> 1, tu.width >> 1, tu.height >> 1, COMPONENT_Cb, pred)) {
-            tu.prediction_cb = pred;
-        }
-        if (getPrediction(tu.x >> 1, tu.y >> 1, tu.width >> 1, tu.height >> 1, COMPONENT_Cr, pred)) {
-            tu.prediction_cr = pred;
-        }
-    }
-
-    cu.tus.push_back(tu);
+    collectTU(pCtu, recYuv, recLuma, recCb, recCr, stride, strideC,
+              uiAbsPartIdx, cu.x, cu.y, cuSize, 0, 0,
+              uiAbsPartIdx, cu.x, cu.y, cuSize, cu.tus);
 
     return cu;
 }
