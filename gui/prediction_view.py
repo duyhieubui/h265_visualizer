@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QComboBox,
     QFormLayout,
@@ -166,15 +166,21 @@ class PredictionPanel(QWidget):
 
         self._stats_label = QLabel("")
 
-        self._pred_matrix = self._make_matrix()
+        self._pred_stack = QWidget()
+        self._pred_stack_layout = QVBoxLayout(self._pred_stack)
+        self._pred_stack_layout.setContentsMargins(0, 0, 0, 0)
+        self._pred_tables: list[QTableWidget] = []
 
         self._ref_image = QLabel("No reference data")
         self._ref_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._ref_image.setMinimumSize(256, 256)
         self._ref_image.setStyleSheet("background-color: #1e1e1e;")
-        self._ref_matrix = self._make_matrix()
         self._ref_note_label = QLabel("")
         self._ref_stats_label = QLabel("")
+        self._ref_stack = QWidget()
+        self._ref_stack_layout = QVBoxLayout(self._ref_stack)
+        self._ref_stack_layout.setContentsMargins(0, 0, 0, 0)
+        self._ref_tables: list[QTableWidget] = []
 
         self._tabs = QTabWidget()
 
@@ -187,7 +193,7 @@ class PredictionPanel(QWidget):
 
         pred_scroll = QScrollArea()
         pred_scroll.setWidgetResizable(True)
-        pred_scroll.setWidget(self._pred_matrix)
+        pred_scroll.setWidget(self._pred_stack)
         self._tabs.addTab(pred_scroll, "Prediction values")
 
         ref_tab = QWidget()
@@ -201,7 +207,7 @@ class PredictionPanel(QWidget):
         ref_layout.addWidget(self._ref_stats_label)
         ref_matrix_scroll = QScrollArea()
         ref_matrix_scroll.setWidgetResizable(True)
-        ref_matrix_scroll.setWidget(self._ref_matrix)
+        ref_matrix_scroll.setWidget(self._ref_stack)
         ref_layout.addWidget(ref_matrix_scroll)
         self._tabs.addTab(ref_tab, "Reference pixels")
 
@@ -217,6 +223,64 @@ class PredictionPanel(QWidget):
             QHeaderView.ResizeMode.ResizeToContents
         )
         return table
+
+    @staticmethod
+    def _reset_stack(stack_layout: QVBoxLayout) -> None:
+        """Remove all widgets previously added to a matrix stack."""
+        while stack_layout.count():
+            item = stack_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+
+    def _set_pred_tables(self, entries: list[tuple[str | None, np.ndarray]]) -> None:
+        """Populate the prediction-values stack: one labeled matrix per entry.
+
+        A split PU yields one matrix per TU; a single-TU PU one matrix.
+        """
+        self._reset_stack(self._pred_stack_layout)
+        tables: list[QTableWidget] = []
+        for label, arr in entries:
+            if label:
+                self._pred_stack_layout.addWidget(QLabel(label))
+            table = self._make_matrix()
+            self._fill_matrix(table, arr)
+            self._pred_stack_layout.addWidget(table)
+            tables.append(table)
+        self._pred_stack_layout.addStretch(1)
+        self._pred_tables = tables
+
+    def _set_ref_tables(
+        self, entries: list[tuple[str | None, np.ndarray, np.ndarray]]
+    ) -> None:
+        """Populate the reference-values stack: one labeled matrix per entry."""
+        self._reset_stack(self._ref_stack_layout)
+        tables: list[QTableWidget] = []
+        for label, grid, available in entries:
+            if label:
+                self._ref_stack_layout.addWidget(QLabel(label))
+            table = self._make_matrix()
+            self._fill_reference_matrix(table, grid, available)
+            self._ref_stack_layout.addWidget(table)
+            tables.append(table)
+        self._ref_stack_layout.addStretch(1)
+        self._ref_tables = tables
+
+    def _pu_tus(self, pu: PU | None = None) -> list[TU]:
+        """TUs of the parent CU that lie inside the PU region (tiling it)."""
+        pu = pu if pu is not None else self._pu
+        if pu is None or self._cu is None:
+            return []
+        return [
+            tu
+            for tu in self._cu.tus
+            if (
+                pu.x <= tu.x
+                and tu.x + tu.width <= pu.x + pu.width
+                and pu.y <= tu.y
+                and tu.y + tu.height <= pu.y + pu.height
+            )
+        ]
 
     def show_pu(
         self,
@@ -303,10 +367,10 @@ class PredictionPanel(QWidget):
         self._image_label.setPixmap(QPixmap())
         self._image_label.setText("No prediction data")
         self._stats_label.setText("")
-        self._clear_matrix(self._pred_matrix)
+        self._set_pred_tables([])
         self._ref_image.setPixmap(QPixmap())
         self._ref_image.setText("No reference data")
-        self._clear_matrix(self._ref_matrix)
+        self._set_ref_tables([])
         self._ref_note_label.setText("")
         self._ref_stats_label.setText("")
 
@@ -400,24 +464,56 @@ class PredictionPanel(QWidget):
         if self._pu is None:
             return
 
+        pu = self._pu
         pred = self._get_prediction_array()
 
         if pred is None:
             self._image_label.setPixmap(QPixmap())
             self._image_label.setText("No prediction data")
-            self._clear_matrix(self._pred_matrix)
+            self._set_pred_tables([])
             self._stats_label.setText("")
             return
 
-        self._display_array(pred)
-        self._fill_matrix(self._pred_matrix, pred)
+        tus = self._pu_tus(pu)
+        # Per-TU display only applies to intra: inter prediction is genuinely
+        # per-PU (motion compensation), and its TUs carry no prediction array.
+        # Every TU must carry prediction samples for the per-TU view to be
+        # meaningful; otherwise fall back to the single PU array.
+        per_tu = (
+            pu.pred_mode.upper() == "INTRA"
+            and len(tus) > 1
+            and all(tu.prediction_y is not None for tu in tus)
+        )
+        if per_tu:
+            x_lines = sorted({tu.x - pu.x for tu in tus if tu.x - pu.x > 0})
+            y_lines = sorted({tu.y - pu.y for tu in tus if tu.y - pu.y > 0})
+            entries = [
+                (
+                    f"TU ({tu.x}, {tu.y}) {tu.width}x{tu.height}",
+                    np.asarray(tu.prediction_y),
+                )
+                for tu in sorted(tus, key=lambda t: (t.y, t.x))
+            ]
+        else:
+            x_lines = ()
+            y_lines = ()
+            entries = [(None, pred)]
+        self._display_array(pred, x_lines=x_lines, y_lines=y_lines)
+        self._set_pred_tables(entries)
+
         non_zero = int((pred != 0).sum())
+        extra = f" | TUs: {len(tus)}" if per_tu else ""
         self._stats_label.setText(
             f"Shape: {pred.shape} | Min: {pred.min()} | Max: {pred.max()} | "
-            f"Non-zero: {non_zero}/{pred.size}"
+            f"Non-zero: {non_zero}/{pred.size}{extra}"
         )
 
-    def _display_array(self, arr: np.ndarray) -> None:
+    def _display_array(
+        self,
+        arr: np.ndarray,
+        x_lines: tuple[int, ...] = (),
+        y_lines: tuple[int, ...] = (),
+    ) -> None:
         if arr.ndim != 2:
             self._image_label.setText("Unsupported array format")
             return
@@ -436,6 +532,17 @@ class PredictionPanel(QWidget):
             normalized.data, w, h, w, QImage.Format.Format_Grayscale8
         ).copy()
         pixmap = QPixmap.fromImage(qimage)
+        if x_lines or y_lines:
+            painter = QPainter(pixmap)
+            pen = QPen(QColor(255, 90, 90), 1)
+            painter.setPen(pen)
+            for gx in x_lines:
+                if 0 < gx < w:
+                    painter.drawLine(gx, 0, gx, h - 1)
+            for gy in y_lines:
+                if 0 < gy < h:
+                    painter.drawLine(0, gy, w - 1, gy)
+            painter.end()
         self._image_label.setPixmap(
             pixmap.scaled(
                 256, 256, Qt.AspectRatioMode.KeepAspectRatio,
@@ -451,7 +558,7 @@ class PredictionPanel(QWidget):
         if pu.pred_mode.upper() != "INTRA":
             self._ref_image.setPixmap(QPixmap())
             self._ref_image.setText("Reference pixels apply to intra prediction only")
-            self._clear_matrix(self._ref_matrix)
+            self._set_ref_tables([])
             self._ref_note_label.setText("")
             self._ref_stats_label.setText("")
             return
@@ -459,18 +566,23 @@ class PredictionPanel(QWidget):
         if self._picture is None or self._picture.reconstructed_y is None:
             self._ref_image.setPixmap(QPixmap())
             self._ref_image.setText("No reference data (reconstructed frame not loaded)")
-            self._clear_matrix(self._ref_matrix)
+            self._set_ref_tables([])
             self._ref_note_label.setText("")
             self._ref_stats_label.setText("")
             return
 
-        block = pu
+        recon = self._picture.reconstructed_y
+        tus = self._pu_tus(pu)
+        if len(tus) > 1:
+            self._show_per_tu_reference(pu, tus, recon)
+        else:
+            self._show_single_reference(pu, recon)
+
+    def _show_single_reference(self, block, recon: np.ndarray) -> None:
         x, y = block.x, block.y
         width, height = block.width, block.height
 
-        grid, available = intra_reference_grid(
-            self._picture.reconstructed_y, x, y, width, height
-        )
+        grid, available = intra_reference_grid(recon, x, y, width, height)
 
         pred = self._get_prediction_array()
         combined = grid.copy()
@@ -480,7 +592,7 @@ class PredictionPanel(QWidget):
             )
 
         self._display_reference_image(combined)
-        self._fill_reference_matrix(grid, available)
+        self._set_ref_tables([(None, grid, available)])
         self._ref_note_label.setText(
             "Reference samples from reconstructed frame "
             "(pre-deblocking, decoder trace). PU interior shows the "
@@ -492,19 +604,112 @@ class PredictionPanel(QWidget):
             f"Available: {n_ref}/{available.size - height * width}"
         )
 
-    def _display_reference_image(self, combined: np.ndarray) -> None:
+    def _show_per_tu_reference(
+        self, pu: PU, tus: list[TU], recon: np.ndarray
+    ) -> None:
+        """Reference display for a PU whose prediction is split across TUs.
+
+        Each TU is shown on its own with the reference samples it actually
+        predicted from: its top row and left column of reconstructed neighbors
+        (which for inner TUs include already-reconstructed samples of other TUs
+        in the same PU).
+        """
+        tiles: list[tuple[str, np.ndarray]] = []
+        entries: list[tuple[str, np.ndarray, np.ndarray]] = []
+        any_pred = False
+        for tu in sorted(tus, key=lambda t: (t.y, t.x)):
+            grid, available = intra_reference_grid(
+                recon, tu.x, tu.y, tu.width, tu.height
+            )
+            combined = grid.copy()
+            if tu.prediction_y is not None:
+                pred = np.asarray(tu.prediction_y)
+                if pred.shape == (tu.height, tu.width):
+                    combined[1 : 1 + tu.height, 1 : 1 + tu.width] = pred.astype(
+                        np.float64
+                    )
+                    any_pred = True
+            label = f"TU ({tu.x}, {tu.y}) {tu.width}x{tu.height}"
+            tiles.append((label, combined))
+            entries.append((label, grid, available))
+
+        self._display_reference_tiles(tiles)
+        self._set_ref_tables(entries)
+        pred_note = (
+            "Block interiors show each TU's predicted samples. "
+            if any_pred
+            else "No per-TU prediction samples were captured; block interiors "
+            "are left blank. "
+        )
+        self._ref_note_label.setText(
+            f"Prediction is split across {len(tus)} transform blocks. Each TU is "
+            "shown with its own reference samples - the top row and left column "
+            "of reconstructed neighbors it actually predicted from (pre-deblocking, "
+            f"decoder trace). {pred_note}"
+            "Dark cells are unavailable at the picture edge."
+        )
+        self._ref_stats_label.setText(
+            f"{len(tus)} transform blocks | per-TU reference grids (h+1)x(w+1)"
+        )
+
+    def _display_reference_tiles(self, tiles: list[tuple[str, np.ndarray]]) -> None:
+        """Render per-TU reference grids as a labeled tile composite."""
+        n = len(tiles)
+        cols = 1
+        while cols * cols < n:
+            cols += 1
+        rows = (n + cols - 1) // cols
+        label_h = 14
+        pad = 2
+        max_w = max(int(t.shape[1]) for _, t in tiles)
+        max_h = max(int(t.shape[0]) for _, t in tiles)
+        cell_w = max_w + 2 * pad
+        cell_h = label_h + max_h + pad
+
+        composite = QImage(
+            cols * cell_w, rows * cell_h, QImage.Format.Format_RGB32
+        )
+        composite.fill(Qt.GlobalColor.black)
+        painter = QPainter(composite)
+        painter.setPen(QColor(210, 210, 210))
+        font = painter.font()
+        font.setPointSize(7)
+        painter.setFont(font)
+        for i, (label, grid) in enumerate(tiles):
+            r, c = divmod(i, cols)
+            normalized = self._normalize_reference_grid(grid)
+            h, w = normalized.shape
+            qimg = QImage(
+                normalized.data, w, h, w, QImage.Format.Format_Grayscale8
+            ).copy()
+            painter.drawImage(c * cell_w + pad, r * cell_h + label_h, qimg)
+            painter.drawText(c * cell_w, r * cell_h, label)
+        painter.end()
+
+        pixmap = QPixmap.fromImage(composite)
+        self._ref_image.setPixmap(
+            pixmap.scaled(
+                320, 320, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    @staticmethod
+    def _normalize_reference_grid(combined: np.ndarray) -> np.ndarray:
         valid = combined[np.isfinite(combined)]
         if valid.size == 0:
-            normalized = np.full_like(combined, 70, dtype=np.uint8)
+            return np.full_like(combined, 70, dtype=np.uint8)
+        a_min = valid.min()
+        a_max = valid.max()
+        if a_max - a_min < 1e-9:
+            norm = np.full_like(combined, 128.0)
         else:
-            a_min = valid.min()
-            a_max = valid.max()
-            if a_max - a_min < 1e-9:
-                norm = np.full_like(combined, 128.0)
-            else:
-                norm = (combined - a_min) / (a_max - a_min) * 255.0
-            # Unavailable cells get a distinct dark color.
-            normalized = np.where(np.isnan(combined), 70.0, norm).astype(np.uint8)
+            norm = (combined - a_min) / (a_max - a_min) * 255.0
+        # Unavailable cells get a distinct dark color.
+        return np.where(np.isnan(combined), 70.0, norm).astype(np.uint8)
+
+    def _display_reference_image(self, combined: np.ndarray) -> None:
+        normalized = self._normalize_reference_grid(combined)
 
         h, w = normalized.shape
         qimage = QImage(
@@ -518,12 +723,13 @@ class PredictionPanel(QWidget):
             )
         )
 
+    @staticmethod
     def _fill_reference_matrix(
-        self, grid: np.ndarray, available: np.ndarray
+        table: QTableWidget, grid: np.ndarray, available: np.ndarray
     ) -> None:
         h, w = grid.shape
-        self._ref_matrix.setRowCount(h)
-        self._ref_matrix.setColumnCount(w)
+        table.setRowCount(h)
+        table.setColumnCount(w)
         for r in range(h):
             for c in range(w):
                 if r > 0 and c > 0:
@@ -534,7 +740,7 @@ class PredictionPanel(QWidget):
                 else:
                     item = QTableWidgetItem("–")
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self._ref_matrix.setItem(r, c, item)
+                table.setItem(r, c, item)
 
     @staticmethod
     def _fill_matrix(table: QTableWidget, arr: np.ndarray) -> None:
@@ -546,12 +752,6 @@ class PredictionPanel(QWidget):
                 item = QTableWidgetItem(str(arr[r, c]))
                 item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 table.setItem(r, c, item)
-
-    @staticmethod
-    def _clear_matrix(table: QTableWidget) -> None:
-        table.clear()
-        table.setRowCount(0)
-        table.setColumnCount(0)
 
     def _on_view_changed(self) -> None:
         self._update_image()
