@@ -197,3 +197,119 @@ class TestPredictionPanelIntra:
         panel.show_pu(pu)
 
         assert "intra prediction only" in panel._ref_image.text()
+
+
+def _make_rqt_intra_cu() -> tuple[PU, CU, list[TU], Picture]:
+    """8x8 intra PU at (8, 8) split into four 4x4 TUs with distinct preds."""
+    recon = _index_plane(16, 16)
+    preds = {
+        (8, 8): 100, (12, 8): 110, (8, 12): 120, (12, 12): 130,
+    }
+    tus = [
+        TU(
+            x=tx, y=ty, width=4, height=4, cbf_y=1,
+            prediction_y=np.full((4, 4), val, dtype=np.int16),
+            source=DataSource.DECODER_TRACE,
+        )
+        for (tx, ty), val in preds.items()
+    ]
+    pu = PU(
+        x=8, y=8, width=8, height=8, pred_mode="INTRA",
+        intra_luma_mode=26, intra_chroma_mode=68,
+        source=DataSource.DECODER_TRACE,
+    )
+    cu = CU(
+        x=8, y=8, width=8, height=8, depth=0, qp=32,
+        pred_mode="INTRA", pus=[pu], tus=tus,
+    )
+    ctu = CTU(address=0, x=0, y=0, width=16, height=16, cus=[cu])
+    pic = Picture(
+        poc=0, temporal_id=0, slice_type="I",
+        width=16, height=16, bit_depth=8,
+        reconstructed_y=recon, ctus=[ctu],
+        source=DataSource.DECODER_TRACE,
+    )
+    return pu, cu, tus, pic
+
+
+class TestPredictionPanelPUCentric:
+    def test_tu_click_shows_pu_size_prediction(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        pu, cu, tus, pic = _make_rqt_intra_cu()
+        panel.show_pu(pu, cu, tu=tus[0], picture=pic)
+
+        # The panel shows the full 8x8 PU block, not the clicked 4x4 TU.
+        assert panel._pred_matrix.rowCount() == 8
+        assert panel._pred_matrix.columnCount() == 8
+        assert panel._pred_matrix.item(0, 0).text() == "100"
+        assert panel._pred_matrix.item(0, 4).text() == "110"
+        assert panel._pred_matrix.item(4, 0).text() == "120"
+        assert panel._pred_matrix.item(4, 4).text() == "130"
+
+    def test_tu_click_uses_pu_reference_region(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        pu, cu, tus, pic = _make_rqt_intra_cu()
+        panel.show_pu(pu, cu, tu=tus[1], picture=pic)
+
+        # Reference grid is for the 8x8 PU: 9x9, corner = recon[7, 7] = 119.
+        assert panel._ref_matrix.rowCount() == 9
+        assert panel._ref_matrix.columnCount() == 9
+        assert panel._ref_matrix.item(0, 0).text() == "119"
+        # Top row of the PU: grid[0, c] = recon[7, 7 + c].
+        assert panel._ref_matrix.item(0, 1).text() == "120"
+        assert panel._ref_matrix.item(0, 8).text() == "127"
+
+    def test_nxn_split_resolves_clicked_pu(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        recon = _index_plane(16, 16)
+        # 8x8 CU with four 4x4 NxN intra PUs, each with its own luma mode.
+        modes = {0: 26, 1: 10, 2: 2, 3: 34}
+        offsets = [(0, 0), (4, 0), (0, 4), (4, 4)]
+        pus = [
+            PU(
+                x=ox, y=oy, width=4, height=4, pred_mode="INTRA",
+                intra_luma_mode=modes[i], intra_chroma_mode=68,
+                source=DataSource.DECODER_TRACE,
+            )
+            for i, (ox, oy) in enumerate(offsets)
+        ]
+        tus = [
+            TU(
+                x=ox, y=oy, width=4, height=4, cbf_y=1,
+                prediction_y=np.full((4, 4), 200 + i, dtype=np.int16),
+                source=DataSource.DECODER_TRACE,
+            )
+            for i, (ox, oy) in enumerate(offsets)
+        ]
+        cu = CU(
+            x=0, y=0, width=8, height=8, depth=0, qp=32,
+            pred_mode="INTRA", pus=pus, tus=tus,
+        )
+        ctu = CTU(address=0, x=0, y=0, width=16, height=16, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="I",
+            width=16, height=16, bit_depth=8,
+            reconstructed_y=recon, ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        # Click the top-right TU (PU #1, mode 10, prediction 201).
+        panel.show_pu(pus[0], cu, tu=tus[1], picture=pic)
+
+        assert panel._intra_mode_label.text() == "10"
+        assert panel._pred_matrix.rowCount() == 4
+        assert panel._pred_matrix.item(0, 0).text() == "201"
+
+    def test_partial_tu_coverage_shows_no_prediction(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        pu, cu, tus, pic = _make_rqt_intra_cu()
+        # Drop prediction samples from three of the four TUs.
+        for tu in tus[1:]:
+            tu.prediction_y = None
+        panel.show_pu(pu, cu, tu=tus[0], picture=pic)
+
+        assert "No prediction data" in panel._image_label.text()
+        assert panel._pred_matrix.rowCount() == 0

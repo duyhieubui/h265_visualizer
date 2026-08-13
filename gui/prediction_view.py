@@ -225,13 +225,65 @@ class PredictionPanel(QWidget):
         tu: TU | None = None,
         picture: Picture | None = None,
     ) -> None:
-        self._pu = pu
         self._cu = cu
         self._tu = tu
         self._picture = picture
+        self._pu = self._resolve_pu(pu)
         self._update_info()
         self._update_image()
         self._update_reference()
+
+    def _resolve_pu(self, pu: PU) -> PU:
+        """Return the PU unit shown by the panel.
+
+        The prediction unit is always a PU. When a TU is selected, the panel
+        shows the PU that contains it (a CU may hold several PUs, and a PU may
+        span several TUs), so the displayed prediction is the PU block, not the
+        TU's sub-region.
+        """
+        if self._tu is None or self._cu is None:
+            return pu
+        for cand in self._cu.pus:
+            if (
+                cand.x <= self._tu.x
+                and self._tu.x + self._tu.width <= cand.x + cand.width
+                and cand.y <= self._tu.y
+                and self._tu.y + self._tu.height <= cand.y + cand.height
+            ):
+                return cand
+        return pu
+
+    def _assemble_pu_prediction(
+        self, pu: PU, cu: CU | None
+    ) -> np.ndarray | None:
+        """Composite the PU-sized prediction from its constituent TUs.
+
+        The decoder trace captures the prediction signal per transform block
+        (intra prediction runs per TU in HM). TUs tile the PU, so the PU's
+        prediction block is the union of the captured prediction arrays of the
+        TUs inside its region. Returns None when the region is not fully
+        covered or no TU carries prediction samples.
+        """
+        if cu is None:
+            return None
+        pred = np.full((pu.height, pu.width), np.nan, dtype=np.float64)
+        for tu in cu.tus:
+            if tu.prediction_y is None:
+                continue
+            if (
+                not (pu.x <= tu.x and tu.x + tu.width <= pu.x + pu.width)
+                or not (pu.y <= tu.y and tu.y + tu.height <= pu.y + pu.height)
+            ):
+                continue
+            arr = np.asarray(tu.prediction_y)
+            if arr.ndim != 2 or arr.shape != (tu.height, tu.width):
+                continue
+            dx = tu.x - pu.x
+            dy = tu.y - pu.y
+            pred[dy : dy + tu.height, dx : dx + tu.width] = arr
+        if np.isnan(pred).any():
+            return None
+        return pred.astype(np.int16)
 
     def show_empty(self) -> None:
         self._pu = None
@@ -310,8 +362,9 @@ class PredictionPanel(QWidget):
     def _get_prediction_array(self) -> np.ndarray | None:
         """Return the prediction array for the current selection.
 
-        Intra: the selected TU's captured prediction (decoder trace), falling
-        back to the PU-level array if no TU is available. Inter: the array
+        The prediction unit is the PU: intra assembles the PU-sized block from
+        the prediction of its constituent TUs (decoder trace), falling back to
+        the PU-level array when no TU data is available. Inter uses the array
         selected by the L0/L1/final view selector.
         """
         if self._pu is None:
@@ -319,8 +372,9 @@ class PredictionPanel(QWidget):
         pu = self._pu
 
         if pu.pred_mode.upper() == "INTRA":
-            if self._tu is not None and self._tu.prediction_y is not None:
-                return self._tu.prediction_y
+            assembled = self._assemble_pu_prediction(pu, self._cu)
+            if assembled is not None:
+                return assembled
             if pu.prediction_final is not None:
                 return pu.prediction_final
             return None
@@ -410,7 +464,7 @@ class PredictionPanel(QWidget):
             self._ref_stats_label.setText("")
             return
 
-        block = self._tu if self._tu is not None else pu
+        block = pu
         x, y = block.x, block.y
         width, height = block.width, block.height
 
@@ -429,7 +483,7 @@ class PredictionPanel(QWidget):
         self._fill_reference_matrix(grid, available)
         self._ref_note_label.setText(
             "Reference samples from reconstructed frame "
-            "(pre-deblocking, decoder trace). Block interior shows the "
+            "(pre-deblocking, decoder trace). PU interior shows the "
             "predicted block; dark cells are unavailable at the picture edge."
         )
         n_ref = int(available.sum())
