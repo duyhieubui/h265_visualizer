@@ -13,6 +13,7 @@ _INV_QUANT_SCALES = [40, 45, 51, 57, 64, 72]
 _IQUANT_SHIFT = 6
 _MAX_LOG2_TR_DYNAMIC_RANGE = 15
 _TRANSFORM_MATRIX_SHIFT_INV = 6
+_TRANSFORM_MATRIX_SHIFT_FWD = 6
 
 _CHROMA_QP_MAP_420 = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
@@ -230,3 +231,42 @@ def inverse_transform(
         block = np.floor((block + (1 << (shift_2nd - 1))) / (1 << shift_2nd))
 
     return block.astype(np.int16)
+
+
+def forward_transform(
+    residual: np.ndarray,
+    bit_depth: int,
+    use_dst: bool = False,
+) -> np.ndarray:
+    """Apply HEVC forward transform (DCT-II or DST-VII for 4x4).
+
+    Returns transform-domain coefficients (pre-quantization).
+    """
+    if residual is None or residual.size == 0:
+        return np.array([])
+
+    h, w = residual.shape
+    size = max(h, w)
+
+    if size == 4 and use_dst:
+        t = _get_dst_matrix_4()
+    else:
+        t = _get_dct_matrix(size)
+
+    log2_w = int(np.log2(w))
+    log2_h = int(np.log2(h))
+
+    shift_1st = (log2_w + bit_depth + _TRANSFORM_MATRIX_SHIFT_FWD) - _MAX_LOG2_TR_DYNAMIC_RANGE
+    shift_2nd = log2_h + _TRANSFORM_MATRIX_SHIFT_FWD
+
+    b = residual.astype(np.float64)
+
+    tmp = b @ t.T
+    if shift_1st > 0:
+        tmp = np.floor((tmp + (1 << (shift_1st - 1))) / (1 << shift_1st))
+
+    coeff = t @ tmp
+    if shift_2nd > 0:
+        coeff = np.floor((coeff + (1 << (shift_2nd - 1))) / (1 << shift_2nd))
+
+    return coeff.astype(np.int32)

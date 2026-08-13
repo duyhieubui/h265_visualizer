@@ -34,7 +34,6 @@ _PIPELINE_STAGES = [
     "Quantized coefficients",
     "Inverse quantized",
     "Inverse transform residual",
-    "Reconstructed residual",
     "Reconstruction",
 ]
 
@@ -45,6 +44,9 @@ class TransformPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._tu: TU | None = None
+        self._qp: int = 0
+        self._pred_mode: str = "UNKNOWN"
+        self._bit_depth: int = 8
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -101,8 +103,13 @@ class TransformPanel(QWidget):
         self._stats_label = QLabel("")
         layout.addWidget(self._stats_label)
 
-    def show_tu(self, tu: TU) -> None:
+    def show_tu(
+        self, tu: TU, qp: int = 0, pred_mode: str = "UNKNOWN", bit_depth: int = 8
+    ) -> None:
         self._tu = tu
+        self._qp = qp
+        self._pred_mode = pred_mode
+        self._bit_depth = bit_depth
         self._update_info()
         self._on_stage_changed()
 
@@ -158,6 +165,7 @@ class TransformPanel(QWidget):
         if tu is None:
             return None
 
+        is_chroma = comp > 0
         if comp == 0:
             coeff = tu.coeff_y
             inverse_quant = tu.inverse_quant_y
@@ -177,21 +185,55 @@ class TransformPanel(QWidget):
             original = tu.original_cr
             recon = tu.recon_cr
 
+        from rendering.hevc_transform import (
+            inverse_quantize,
+            inverse_transform,
+            forward_transform,
+        )
+
+        use_dst = (
+            not is_chroma
+            and tu.width == 4
+            and tu.height == 4
+            and self._pred_mode == "INTRA"
+        )
+
         if stage == 0:
             return original
         elif stage == 1:
-            return residual
+            if residual is not None:
+                return residual
+            if coeff is None:
+                return None
+            if inverse_quant is None:
+                inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+            return inverse_transform(inverse_quant, self._bit_depth, use_dst)
         elif stage == 2:
-            return coeff
+            if residual is not None:
+                return forward_transform(residual, self._bit_depth, use_dst)
+            if coeff is None:
+                return None
+            if inverse_quant is None:
+                inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+            res = inverse_transform(inverse_quant, self._bit_depth, use_dst)
+            return forward_transform(res, self._bit_depth, use_dst)
         elif stage == 3:
             return coeff
         elif stage == 4:
-            return inverse_quant
+            if inverse_quant is not None:
+                return inverse_quant
+            if coeff is None:
+                return None
+            return inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
         elif stage == 5:
-            return inverse_quant
+            if residual is not None:
+                return residual
+            if coeff is None:
+                return None
+            if inverse_quant is None:
+                inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+            return inverse_transform(inverse_quant, self._bit_depth, use_dst)
         elif stage == 6:
-            return residual
-        elif stage == 7:
             return recon
         return None
 
