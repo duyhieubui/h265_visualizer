@@ -221,12 +221,12 @@ def inverse_transform(
 
     c = coeffs.astype(np.float64)
 
-    tmp = t @ c
+    tmp = t.T @ c
     if shift_1st > 0:
         tmp = np.floor((tmp + (1 << (shift_1st - 1))) / (1 << shift_1st))
     tmp = np.clip(tmp, -(1 << _MAX_LOG2_TR_DYNAMIC_RANGE), (1 << _MAX_LOG2_TR_DYNAMIC_RANGE) - 1)
 
-    block = tmp @ t.T
+    block = tmp @ t
     if shift_2nd > 0:
         block = np.floor((block + (1 << (shift_2nd - 1))) / (1 << shift_2nd))
 
