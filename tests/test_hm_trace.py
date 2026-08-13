@@ -119,6 +119,26 @@ class TestTuRoundtrip:
         assert tu2.cbf_y == 1
         assert np.array_equal(tu2.coeff_y, coeff)
 
+    def test_tu_prediction_roundtrip(self):
+        prediction = np.full((4, 4), 64, dtype=np.int16)
+        tu = TU(
+            x=0, y=0, width=4, height=4,
+            cbf_y=1,
+            prediction_y=prediction,
+        )
+        d = tu_to_trace_dict(tu)
+        assert "prediction_y" in d
+
+        tu2 = trace_dict_to_tu(d)
+        assert tu2.prediction_y is not None
+        assert np.array_equal(tu2.prediction_y, prediction)
+
+    def test_tu_prediction_none_when_absent(self):
+        tu = TU(x=0, y=0, width=4, height=4)
+        tu2 = trace_dict_to_tu(tu_to_trace_dict(tu))
+        assert tu2.prediction_y is None
+        assert tu2.prediction_cb is None
+
 
 class TestPictureRoundtrip:
     def test_dummy_picture_roundtrip(self):

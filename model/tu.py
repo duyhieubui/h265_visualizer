@@ -30,6 +30,10 @@ class TU:
     residual_cb: np.ndarray | None = None
     residual_cr: np.ndarray | None = None
 
+    prediction_y: np.ndarray | None = None
+    prediction_cb: np.ndarray | None = None
+    prediction_cr: np.ndarray | None = None
+
     original_y: np.ndarray | None = None
     original_cb: np.ndarray | None = None
     original_cr: np.ndarray | None = None

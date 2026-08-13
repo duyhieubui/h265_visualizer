@@ -270,3 +270,23 @@ def forward_transform(
         coeff = np.floor((coeff + (1 << (shift_2nd - 1))) / (1 << shift_2nd))
 
     return coeff.astype(np.int32)
+
+
+def reconstruct(
+    prediction: np.ndarray,
+    residual: np.ndarray,
+    bit_depth: int,
+) -> np.ndarray:
+    """Compute HEVC reconstruction samples: Clip3(0, max, pred + residual).
+
+    Mirrors HM reconstruction, where only the sum is clipped to the sample
+    range; the residual itself may exceed [0, max].
+    """
+    if prediction is None or residual is None:
+        return np.array([])
+    max_val = (1 << bit_depth) - 1
+    return np.clip(
+        prediction.astype(np.int64) + residual.astype(np.int64),
+        0,
+        max_val,
+    ).astype(np.int16)

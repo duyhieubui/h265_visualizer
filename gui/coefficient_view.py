@@ -43,7 +43,9 @@ class CoefficientPanel(QWidget):
         controls.addRow("Component:", self._component_selector)
 
         self._mode_selector = QComboBox()
-        self._mode_selector.addItems(["Quantized", "Inverse quantized", "Reconstructed residual"])
+        self._mode_selector.addItems(
+            ["Quantized", "Inverse quantized", "Inverse transform residual", "Prediction", "Reconstruction"]
+        )
         self._mode_selector.currentIndexChanged.connect(self._on_changed)
         controls.addRow("Mode:", self._mode_selector)
 
@@ -117,14 +119,17 @@ class CoefficientPanel(QWidget):
             coeff = tu.coeff_y
             inv_quant = tu.inverse_quant_y
             residual = tu.residual_y
+            prediction = tu.prediction_y
         elif comp == 1:
             coeff = tu.coeff_cb
             inv_quant = tu.inverse_quant_cb
             residual = tu.residual_cb
+            prediction = tu.prediction_cb
         else:
             coeff = tu.coeff_cr
             inv_quant = tu.inverse_quant_cr
             residual = tu.residual_cr
+            prediction = tu.prediction_cr
 
         if mode == 0:
             return coeff
@@ -135,7 +140,7 @@ class CoefficientPanel(QWidget):
                 return None
             from rendering.hevc_transform import inverse_quantize
             return inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
-        else:
+        elif mode == 2:
             if residual is not None:
                 return residual
             if coeff is None:
@@ -149,6 +154,24 @@ class CoefficientPanel(QWidget):
                 and self._pred_mode == "INTRA"
             )
             return inverse_transform(iq, self._bit_depth, use_dst)
+        elif mode == 3:
+            return prediction
+        else:
+            if prediction is not None:
+                from rendering.hevc_transform import reconstruct
+                if residual is None and coeff is not None:
+                    from rendering.hevc_transform import inverse_quantize, inverse_transform
+                    iq = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+                    use_dst = (
+                        not is_chroma
+                        and tu.width == 4
+                        and tu.height == 4
+                        and self._pred_mode == "INTRA"
+                    )
+                    residual = inverse_transform(iq, self._bit_depth, use_dst)
+                if residual is not None:
+                    return reconstruct(prediction, residual, self._bit_depth)
+            return None
 
     def _display_image(self, arr: np.ndarray) -> None:
         arr_float = arr.astype(np.float64)

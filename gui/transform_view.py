@@ -29,12 +29,13 @@ from model.tu import TU
 
 _PIPELINE_STAGES = [
     "Original",
+    "Prediction",
     "Residual",
     "Transform coefficients",
     "Quantized coefficients",
     "Inverse quantized",
     "Inverse transform residual",
-    "Reconstruction",
+    "Reconstruction (pred + residual)",
 ]
 
 
@@ -170,18 +171,21 @@ class TransformPanel(QWidget):
             coeff = tu.coeff_y
             inverse_quant = tu.inverse_quant_y
             residual = tu.residual_y
+            prediction = tu.prediction_y
             original = tu.original_y
             recon = tu.recon_y
         elif comp == 1:
             coeff = tu.coeff_cb
             inverse_quant = tu.inverse_quant_cb
             residual = tu.residual_cb
+            prediction = tu.prediction_cb
             original = tu.original_cb
             recon = tu.recon_cb
         else:
             coeff = tu.coeff_cr
             inverse_quant = tu.inverse_quant_cr
             residual = tu.residual_cr
+            prediction = tu.prediction_cr
             original = tu.original_cr
             recon = tu.recon_cr
 
@@ -189,6 +193,7 @@ class TransformPanel(QWidget):
             inverse_quantize,
             inverse_transform,
             forward_transform,
+            reconstruct,
         )
 
         use_dst = (
@@ -201,30 +206,33 @@ class TransformPanel(QWidget):
         if stage == 0:
             return original
         elif stage == 1:
+            return prediction
+        elif stage == 2:
             if residual is not None:
                 return residual
-            if coeff is None:
-                return None
-            if inverse_quant is None:
-                inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
-            return inverse_transform(inverse_quant, self._bit_depth, use_dst)
-        elif stage == 2:
-            # Pre-quantization transform coefficients exist only when an
-            # encoder/decoder residual is actually available (ENCODER_TRACE /
-            # DECODER_TRACE). They cannot be reconstructed from the quantized
-            # levels in the bitstream, so do not synthesize them.
-            if residual is None:
-                return None
-            return forward_transform(residual, self._bit_depth, use_dst)
+            if original is not None and prediction is not None:
+                return (original.astype(np.int64) - prediction.astype(np.int64)).astype(np.int16)
+            return None
         elif stage == 3:
-            return coeff
+            # Pre-quantization transform coefficients exist only when a
+            # residual is actually available (encoder trace or derivable from
+            # original - prediction). They cannot be reconstructed from the
+            # quantized levels in the bitstream, so do not synthesize them.
+            if residual is None:
+                if original is not None and prediction is not None:
+                    residual = (original.astype(np.int64) - prediction.astype(np.int64)).astype(np.int16)
+                else:
+                    return None
+            return forward_transform(residual, self._bit_depth, use_dst)
         elif stage == 4:
+            return coeff
+        elif stage == 5:
             if inverse_quant is not None:
                 return inverse_quant
             if coeff is None:
                 return None
             return inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
-        elif stage == 5:
+        elif stage == 6:
             if residual is not None:
                 return residual
             if coeff is None:
@@ -232,8 +240,17 @@ class TransformPanel(QWidget):
             if inverse_quant is None:
                 inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
             return inverse_transform(inverse_quant, self._bit_depth, use_dst)
-        elif stage == 6:
-            return recon
+        elif stage == 7:
+            if prediction is not None:
+                if residual is None and coeff is not None:
+                    if inverse_quant is None:
+                        inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
+                    residual = inverse_transform(inverse_quant, self._bit_depth, use_dst)
+                if residual is not None:
+                    return reconstruct(prediction, residual, self._bit_depth)
+            if recon is not None:
+                return recon
+            return None
         return None
 
     def _display_array(self, arr: np.ndarray) -> None:

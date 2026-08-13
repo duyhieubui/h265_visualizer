@@ -112,6 +112,7 @@ def _make_leaf_cu(
         x=x, y=y, width=size, height=size,
         cbf_y=1, cbf_cb=0, cbf_cr=0,
         coeff_y=np.zeros((size, size), dtype=np.int32),
+        prediction_y=_make_prediction(x, y, size),
     )
 
     return CU(
@@ -122,6 +123,12 @@ def _make_leaf_cu(
         pus=[pu],
         tus=[tu],
     )
+
+
+def _make_prediction(x: int, y: int, size: int) -> np.ndarray:
+    """Create a flat prediction block for dummy TUs."""
+    value = 16 + ((x + y) % 200)
+    return np.full((size, size), value, dtype=np.int16)
 
 
 def _make_gradient(width: int, height: int) -> np.ndarray:

@@ -8,7 +8,12 @@ from __future__ import annotations
 
 import numpy as np
 
-from rendering.hevc_transform import forward_transform, inverse_quantize, inverse_transform
+from rendering.hevc_transform import (
+    forward_transform,
+    inverse_quantize,
+    inverse_transform,
+    reconstruct,
+)
 
 _DCT4_INV = np.array([[64, 64, 64, 64], [83, 36, -36, -83], [64, -64, -64, 64], [36, -83, 83, -36]], dtype=np.int64)
 _DST4_INV = np.array([[29, 55, 74, 84], [74, 74, 0, -74], [84, -29, -74, 55], [55, -84, 74, -29]], dtype=np.int64)
@@ -143,3 +148,33 @@ class TestInverseQuantize:
         assert out.shape == (16, 16)
         # Dequantized coefficients are 16-bit TCoeffs in HM
         assert out.dtype == np.int16
+
+
+class TestReconstruct:
+    def test_pred_plus_residual_clipped_high(self):
+        pred = np.full((4, 4), 240, dtype=np.int16)
+        residual = np.full((4, 4), 30, dtype=np.int16)
+        out = reconstruct(pred, residual, 8)
+        assert np.all(out == 255)
+
+    def test_pred_plus_residual_clipped_low(self):
+        pred = np.full((4, 4), 10, dtype=np.int16)
+        residual = np.full((4, 4), -40, dtype=np.int16)
+        out = reconstruct(pred, residual, 8)
+        assert np.all(out == 0)
+
+    def test_pred_plus_residual_in_range(self):
+        pred = np.full((4, 4), 100, dtype=np.int16)
+        residual = np.full((4, 4), 20, dtype=np.int16)
+        out = reconstruct(pred, residual, 8)
+        assert np.all(out == 120)
+
+    def test_bit_depth_10_range(self):
+        pred = np.full((2, 2), 1000, dtype=np.int16)
+        residual = np.full((2, 2), 100, dtype=np.int16)
+        out = reconstruct(pred, residual, 10)
+        # 1000 + 100 = 1100 -> clipped to (1<<10)-1 = 1023
+        assert np.all(out == 1023)
+
+    def test_returns_empty_without_data(self):
+        assert reconstruct(None, np.ones((2, 2)), 8).size == 0
