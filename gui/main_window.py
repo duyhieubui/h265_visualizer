@@ -429,12 +429,13 @@ class MainWindow(QMainWindow):
             self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, PU):
             self.syntax_panel.show_pu(block)
-            self.prediction_panel.show_pu(block)
             self.reference_panel.show_pu(block)
             cu = self._find_parent_cu(block)
             if cu is not None:
+                self.prediction_panel.show_pu(block, cu)
                 self._show_transform_for_cu(cu)
             else:
+                self.prediction_panel.show_pu(block)
                 self.transform_panel.show_empty()
                 self.coefficient_panel.show_empty()
             self.search_panel.show_empty()
@@ -462,7 +463,7 @@ class MainWindow(QMainWindow):
 
     def _show_prediction_for_cu(self, cu: CU) -> None:
         if cu.pus:
-            self.prediction_panel.show_pu(cu.pus[0])
+            self.prediction_panel.show_pu(cu.pus[0], cu)
             self.reference_panel.show_pu(cu.pus[0])
         else:
             self.prediction_panel.show_empty()
