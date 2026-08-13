@@ -262,7 +262,8 @@ class TransformPanel(QWidget):
         a_min = arr_float.min()
         a_max = arr_float.max()
         if a_max - a_min < 1e-9:
-            normalized = np.zeros_like(arr_float, dtype=np.uint8)
+            # Constant block: show as mid-gray rather than invisible black.
+            normalized = np.full_like(arr_float, 128, dtype=np.uint8)
         else:
             normalized = ((arr_float - a_min) / (a_max - a_min) * 255).astype(np.uint8)
 

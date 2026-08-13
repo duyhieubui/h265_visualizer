@@ -88,3 +88,24 @@ def test_reconstruction_clips_pred_plus_residual_low(qtbot):
     assert arr is not None
     # 10 - 40 = -30 -> clipped to 0
     assert np.all(arr == 0)
+
+
+def test_constant_block_renders_visible(qtbot):
+    """A constant prediction block must not render as invisible black."""
+    tu = _make_tu(residual=None)
+    tu.prediction_y = np.full((4, 4), 16, dtype=np.int16)
+    panel = TransformPanel()
+    qtbot.addWidget(panel)
+    panel.show_tu(tu, qp=32, pred_mode="INTRA", bit_depth=8)
+    panel._stage_selector.setCurrentIndex(_stage_index("Prediction"))
+    pixmap = panel._image_label.pixmap()
+    assert pixmap is not None
+    assert not pixmap.isNull()
+    img = pixmap.toImage()
+    # At least one non-black pixel must be present (mid-gray fallback).
+    any_visible = any(
+        img.pixelColor(x, y).red() > 32
+        for y in range(img.height())
+        for x in range(img.width())
+    )
+    assert any_visible

@@ -126,9 +126,12 @@ def _make_leaf_cu(
 
 
 def _make_prediction(x: int, y: int, size: int) -> np.ndarray:
-    """Create a flat prediction block for dummy TUs."""
-    value = 16 + ((x + y) % 200)
-    return np.full((size, size), value, dtype=np.int16)
+    """Create a spatially-varying prediction block for dummy TUs."""
+    row = np.linspace(16, 235, size, dtype=np.int16)[None, :]
+    col = np.linspace(0, 1, size, dtype=np.float32)[:, None]
+    base = row.astype(np.float32)
+    block = base * (0.5 + 0.5 * col)
+    return (block + ((x + y) % 20)).astype(np.int16)
 
 
 def _make_gradient(width: int, height: int) -> np.ndarray:
