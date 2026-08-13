@@ -204,7 +204,7 @@ static std::vector<int> chroma_shape_i32(const std::vector<int32_t>& data, int l
 }
 
 static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
-    buf.write_map_header(12);
+    buf.write_map_header(15);
     buf.write_str("x");                   buf.write_i32(pu.x);
     buf.write_str("y");                   buf.write_i32(pu.y);
     buf.write_str("width");               buf.write_i32(pu.width);
@@ -221,6 +221,15 @@ static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
     else { buf.write_nil(); }
     buf.write_str("intra_luma_mode");     buf.write_i32(pu.intra_luma_mode);
     buf.write_str("intra_chroma_mode");   buf.write_i32(pu.intra_chroma_mode);
+    buf.write_str("prediction_l0");
+    if (pu.prediction_l0.empty()) { buf.write_nil(); }
+    else { encode_array_i16(buf, pu.prediction_l0, {(int)pu.height, (int)pu.width}); }
+    buf.write_str("prediction_l1");
+    if (pu.prediction_l1.empty()) { buf.write_nil(); }
+    else { encode_array_i16(buf, pu.prediction_l1, {(int)pu.height, (int)pu.width}); }
+    buf.write_str("prediction_final");
+    if (pu.prediction_final.empty()) { buf.write_nil(); }
+    else { encode_array_i16(buf, pu.prediction_final, {(int)pu.height, (int)pu.width}); }
 }
 
 static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {

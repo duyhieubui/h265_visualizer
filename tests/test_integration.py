@@ -28,6 +28,7 @@ from tests.fixtures import (
     FIXTURE_ENC_TRACE,
     FIXTURE_HEVC_PFrames,
     FIXTURE_YUV_PFrames_DEC,
+    FIXTURE_TRACE_HM_DEC_PFRAMES,
     HEIGHT,
     WIDTH,
     FRAMES,
@@ -841,3 +842,125 @@ class TestRealHMDecoderTracePrediction:
                         assert np.array_equal(rec, expected), (
                             f"TU at ({tu.x},{tu.y}): recon != clip(pred+resid)"
                         )
+
+@hm_available
+class TestRealHMDecoderTraceInterPrediction:
+    """Integration: real HM decoder trace carries per-PU inter prediction."""
+
+    def test_dec_trace_exists(self):
+        if not FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
+            pytest.skip("P-frame decoder trace fixture not available")
+        assert FIXTURE_TRACE_HM_DEC_PFRAMES.stat().st_size > 0
+
+    def test_inter_pu_has_prediction_final(self):
+        """Inter PUs carry prediction_final sized to the PU."""
+        if not FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
+            pytest.skip("P-frame decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        inter = []
+        with TraceReader(FIXTURE_TRACE_HM_DEC_PFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        for pu in cu.pus:
+                            if pu.pred_mode.upper() == "INTRA":
+                                continue
+                            inter.append(pu)
+                            assert pu.prediction_final is not None, (
+                                f"Inter PU at ({pu.x},{pu.y}) missing prediction_final"
+                            )
+                            assert pu.prediction_final.shape == (pu.height, pu.width)
+                            assert pu.prediction_final.dtype.name == "int16"
+        assert len(inter) > 0, "expected at least one inter PU in the P-frame fixture"
+
+    def test_uni_pred_l0_equals_final(self):
+        """Uni-pred L0 PUs expose the final prediction as their L0 block."""
+        if not FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
+            pytest.skip("P-frame decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        checked = 0
+        with TraceReader(FIXTURE_TRACE_HM_DEC_PFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        for pu in cu.pus:
+                            if pu.pred_mode.upper() == "INTRA":
+                                continue
+                            if pu.inter_dir == 1:
+                                assert pu.prediction_l0 is not None
+                                assert np.array_equal(
+                                    pu.prediction_l0, pu.prediction_final
+                                )
+                                checked += 1
+        assert checked > 0
+
+    def test_inter_tu_recon_consistent(self):
+        """Inter TU recon = clip(prediction_y + residual)."""
+        if not FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
+            pytest.skip("P-frame decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        checked = 0
+        with TraceReader(FIXTURE_TRACE_HM_DEC_PFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        if cu.pred_mode.upper() == "INTRA":
+                            continue
+                        for tu in cu.tus:
+                            if tu.recon_y is None or tu.prediction_y is None:
+                                continue
+                            rec = tu.recon_y.astype(np.int32)
+                            pred = tu.prediction_y.astype(np.int32)
+                            resid = tu.residual_y.astype(np.int32)
+                            expected = np.clip(pred + resid, 0, 255)
+                            assert np.array_equal(rec, expected), (
+                                f"Inter TU at ({tu.x},{tu.y}): recon != clip(pred+resid)"
+                            )
+                            checked += 1
+        assert checked > 0
+
+    def test_inter_tu_prediction_matches_pu_final(self):
+        """Crop of PU prediction_final equals the TU prediction over the same area."""
+        if not FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
+            pytest.skip("P-frame decoder trace fixture not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        checked = 0
+        with TraceReader(FIXTURE_TRACE_HM_DEC_PFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        for pu in cu.pus:
+                            if pu.prediction_final is None:
+                                continue
+                            for tu in cu.tus:
+                                if tu.prediction_y is None:
+                                    continue
+                                crop = pu.prediction_final[
+                                    tu.y - pu.y : tu.y - pu.y + tu.height,
+                                    tu.x - pu.x : tu.x - pu.x + tu.width,
+                                ]
+                                assert np.array_equal(crop, tu.prediction_y), (
+                                    f"PU/TU prediction mismatch at TU ({tu.x},{tu.y})"
+                                )
+                                checked += 1
+        assert checked > 0

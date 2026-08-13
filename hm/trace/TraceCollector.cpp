@@ -137,6 +137,33 @@ bool getPrediction(Int x, Int y, Int width, Int height,
     return true;
 }
 
+bool getPredictionRegion(Int x, Int y, Int width, Int height,
+                         ComponentID compID, std::vector<int16_t>& out) {
+    if (width <= 0 || height <= 0) return false;
+    const PredictionBlock* container = NULL;
+    for (size_t i = 0; i < g_predictionBlocks.size(); i++) {
+        const PredictionBlock& b = g_predictionBlocks[i];
+        if (b.comp != compID) continue;
+        if (b.x <= x && b.y <= y &&
+            b.x + b.width >= x + width &&
+            b.y + b.height >= y + height) {
+            container = &b;
+            break;
+        }
+    }
+    if (!container) return false;
+    out.assign((size_t)width * (size_t)height, 0);
+    for (Int r = 0; r < height; r++) {
+        for (Int c = 0; c < width; c++) {
+            const Int sr = (Int)(y - container->y) + r;
+            const Int sc = (Int)(x - container->x) + c;
+            out[(size_t)r * width + c] =
+                container->samples[(size_t)sr * container->width + sc];
+        }
+    }
+    return true;
+}
+
 void captureTU(Int x, Int y, Int width, Int height,
                ComponentID compID, const TCoeff* coeff,
                const Pel* residual, Int residualStride) {
@@ -318,17 +345,34 @@ static void collectTU(TComDataCU* pCtu,
             }
         }
 
-        // Prediction samples captured during reconstruction
+        // Prediction samples captured during reconstruction. Exact/assembled
+        // lookup first (intra leaf TUs); fall back to cropping the enclosing
+        // block for inter TUs (motion compensation captures once per CU).
         std::vector<int16_t> pred;
-        if (getPrediction(nodeX, nodeY, (Int)size, (Int)size, COMPONENT_Y, pred)) {
+        if (!getPrediction(nodeX, nodeY, (Int)size, (Int)size, COMPONENT_Y, pred)) {
+            pred.clear();
+            getPredictionRegion(nodeX, nodeY, (Int)size, (Int)size, COMPONENT_Y, pred);
+        }
+        if (!pred.empty()) {
             tu.prediction_y = pred;
         }
         if (hasChroma && chromaW > 0 && chromaH > 0) {
-            if (getPrediction(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cb, pred)) {
+            if (!getPrediction(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cb, pred)) {
+                pred.clear();
+                getPredictionRegion(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cb, pred);
+            }
+            if (!pred.empty()) {
                 tu.prediction_cb = pred;
             }
+            pred.clear();
             if (getPrediction(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cr, pred)) {
                 tu.prediction_cr = pred;
+            } else {
+                pred.clear();
+                getPredictionRegion(chromaX, chromaY, chromaW, chromaH, COMPONENT_Cr, pred);
+                if (!pred.empty()) {
+                    tu.prediction_cr = pred;
+                }
             }
         }
 
@@ -348,6 +392,23 @@ static void collectTU(TComDataCU* pCtu,
                   partIdx + i * childPartStride,
                   nodeX + dx, nodeY + dy, childSize, depthRel + 1, i,
                   partIdx, nodeX, nodeY, size, out);
+    }
+}
+
+// Crop the inter prediction samples for a PU from the CU-level capture made
+// in TDecCu::xReconInter after motion compensation. The final prediction is
+// what the residual is added to; for uni-prediction the same block is also
+// recorded against the active list.
+static void collectPUInterPrediction(PUData& pu) {
+    std::vector<int16_t> pred;
+    if (!getPredictionRegion(pu.x, pu.y, pu.width, pu.height, COMPONENT_Y, pred)) {
+        return;
+    }
+    pu.prediction_final = pred;
+    if (pu.inter_dir == 1) {
+        pu.prediction_l0 = pred;
+    } else if (pu.inter_dir == 2) {
+        pu.prediction_l1 = pred;
     }
 }
 
@@ -432,6 +493,7 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
             pu.mv_l1.y_qpel = mvL1.getVer();
             pu.ref_idx_l1 = refIdxL1;
         }
+        collectPUInterPrediction(pu);
         cu.pus.push_back(pu);
     } else if (pCtu->isIntra(uiAbsPartIdx)) {
         // Intra PU
@@ -547,6 +609,7 @@ static CUData collectCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth) {
                 pu.mv_l1.y_qpel = mvL1.getVer();
                 pu.ref_idx_l1 = refIdxL1;
             }
+            collectPUInterPrediction(pu);
             cu.pus.push_back(pu);
         }
     }

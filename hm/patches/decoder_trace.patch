@@ -102,6 +102,24 @@
 # TUData gains prediction_y/cb/cr (int16 arrays), encoded by
 # TraceWriter.cpp encode_tu (map header 19 -> 22).
 #
+# === PU-level inter prediction (implemented) ===
+#
+# motionCompensation captures once per CU (the whole CU's final inter
+# prediction, incl. bi-predicted averages). The collector crops PU sub-regions
+# out of that block (TraceCollector.cpp getPredictionRegion) and records them
+# on PUData:
+#
+#   PUData.prediction_final  — final inter prediction the residual is added to
+#   PUData.prediction_l0/l1  — same block aliased to the active list for
+#                              uni-prediction (inter_dir 1 -> l0, 2 -> l1)
+#
+# Inter TUs likewise fall back to cropping the enclosing capture when the
+# transform quadtree subdivides the CU (RQT), so TU prediction_y/cb/cr are
+# available for inter CUs too.
+#
+# Encoded by TraceWriter.cpp encode_pu (map header 12 -> 15); nil when the
+# capture is absent (e.g. intra PUs).
+#
 # === Per-TU coefficient + residual capture (implemented) ===
 #
 # Quantized coefficients and the inverse-transformed residual are likewise

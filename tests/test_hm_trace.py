@@ -105,6 +105,36 @@ class TestPuRoundtrip:
         assert pu2.mv_l0 is None
         assert pu2.intra_luma_mode == 26
 
+    def test_inter_pu_prediction_arrays(self):
+        final = np.arange(16, dtype=np.int16).reshape(4, 4)
+        pu = PU(
+            x=0, y=0, width=4, height=4,
+            pred_mode="INTER",
+            inter_dir=1,
+            prediction_l0=final.copy(),
+            prediction_final=final,
+        )
+        d = pu_to_trace_dict(pu)
+        assert d["prediction_l0"] is not None
+        assert d["prediction_final"] is not None
+        assert d["prediction_l1"] is None
+
+        pu2 = trace_dict_to_pu(d)
+        assert pu2.prediction_l0 is not None
+        assert np.array_equal(pu2.prediction_l0, final)
+        assert np.array_equal(pu2.prediction_final, final)
+        assert pu2.prediction_l0.shape == (4, 4)
+        assert pu2.prediction_l0.dtype.name == "int16"
+        assert pu2.prediction_l1 is None
+
+    def test_pu_prediction_missing_defaults_none(self):
+        d = pu_to_trace_dict(
+            PU(x=0, y=0, width=4, height=4, pred_mode="INTRA")
+        )
+        assert d["prediction_final"] is None
+        pu2 = trace_dict_to_pu(d)
+        assert pu2.prediction_final is None
+
 
 class TestTuRoundtrip:
     def test_tu_with_coefficients(self):

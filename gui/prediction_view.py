@@ -444,21 +444,26 @@ class PredictionPanel(QWidget):
             return None
 
         idx = self._view_selector.currentIndex()
-        if idx == 0 and pu.prediction_l0 is not None:
-            return pu.prediction_l0
-        elif idx == 1 and pu.prediction_l1 is not None:
-            return pu.prediction_l1
+        pred = None
+        if idx == 0:
+            pred = pu.prediction_l0
+        elif idx == 1:
+            pred = pu.prediction_l1
         elif idx == 2:
             if pu.prediction_l0 is not None and pu.prediction_l1 is not None:
                 pred = (
                     pu.prediction_l0.astype(np.float32)
                     + pu.prediction_l1.astype(np.float32)
                 ) / 2.0
-                return pred.astype(np.uint8)
-            return None
-        elif idx == 3 and pu.prediction_final is not None:
-            return pu.prediction_final
-        return None
+                pred = pred.astype(np.uint8)
+        elif idx == 3:
+            pred = pu.prediction_final
+        # The decoder trace records the final inter prediction (the block the
+        # residual is added to). Separate L0/L1 captures only exist for
+        # uni-prediction; fall back to the final block for the other views.
+        if pred is None and pu.prediction_final is not None:
+            pred = pu.prediction_final
+        return pred
 
     def _update_image(self) -> None:
         if self._pu is None:

@@ -51,6 +51,13 @@ struct PUData {
     MVData mv_l1;
     int intra_luma_mode;
     int intra_chroma_mode;
+    // Inter prediction samples (decoder trace), luma only. Captured in
+    // TDecCu::xReconInter after motion compensation. prediction_final is the
+    // actual prediction the residual is added to; for uni-prediction the
+    // single-list array is also recorded as prediction_l0/l1.
+    std::vector<int16_t> prediction_l0;
+    std::vector<int16_t> prediction_l1;
+    std::vector<int16_t> prediction_final;
 };
 
 struct TUData {

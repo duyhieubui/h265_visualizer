@@ -239,6 +239,70 @@ class TestPredictionPanelIntra:
         assert panel._pred_tables[0].rowCount() == 8
         assert "intra prediction only" in panel._ref_image.text()
 
+    def test_inter_l0_view_falls_back_to_final(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        # Only prediction_final is recorded (e.g. bi-prediction, or L0/L1
+        # not separately captured). The L0 view (default) must still display
+        # the captured final inter prediction instead of "No prediction data".
+        final = np.arange(64, dtype=np.int16).reshape(8, 8)
+        pu = PU(
+            x=0, y=0, width=8, height=8, pred_mode="INTER",
+            inter_dir=3, ref_idx_l0=0, ref_idx_l1=0,
+            prediction_final=final,
+            source=DataSource.DECODER_TRACE,
+        )
+        cu = CU(
+            x=0, y=0, width=8, height=8, depth=0, qp=32,
+            pred_mode="INTER", pus=[pu],
+            tus=[TU(x=0, y=0, width=8, height=8, cbf_y=1)],
+        )
+        ctu = CTU(address=0, x=0, y=0, width=16, height=16, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="B",
+            width=16, height=16, bit_depth=8,
+            reconstructed_y=_index_plane(16, 16), ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        panel.show_pu(pu, cu, picture=pic)
+
+        assert panel._view_selector.currentIndex() == 0  # L0 selected by default
+        assert len(panel._pred_tables) == 1
+        cell = panel._pred_tables[0].item(1, 1).text()
+        assert cell == "9"  # final[1,1]
+        assert "No prediction data" not in panel._image_label.text()
+        assert panel._image_label.pixmap() is not None
+
+    def test_inter_l0_view_shows_l0_array(self, qtbot):
+        panel = PredictionPanel()
+        qtbot.addWidget(panel)
+        # Uni-pred L0 records the final prediction as the L0 block; the L0
+        # view (default) shows it.
+        l0 = np.full((8, 8), 42, dtype=np.int16)
+        pu = PU(
+            x=0, y=0, width=8, height=8, pred_mode="INTER",
+            inter_dir=1, ref_idx_l0=0,
+            prediction_l0=l0, prediction_final=l0,
+            source=DataSource.DECODER_TRACE,
+        )
+        cu = CU(
+            x=0, y=0, width=8, height=8, depth=0, qp=32,
+            pred_mode="INTER", pus=[pu],
+            tus=[TU(x=0, y=0, width=8, height=8, cbf_y=1)],
+        )
+        ctu = CTU(address=0, x=0, y=0, width=16, height=16, cus=[cu])
+        pic = Picture(
+            poc=0, temporal_id=0, slice_type="P",
+            width=16, height=16, bit_depth=8,
+            reconstructed_y=_index_plane(16, 16), ctus=[ctu],
+            source=DataSource.DECODER_TRACE,
+        )
+        panel.show_pu(pu, cu, picture=pic)
+
+        assert len(panel._pred_tables) == 1
+        assert panel._pred_tables[0].item(0, 0).text() == "42"
+        assert panel._stats_label.text().startswith("Shape: (8, 8)")
+
 
 def _make_rqt_intra_cu() -> tuple[PU, CU, list[TU], Picture]:
     """8x8 intra PU at (8, 8) split into four 4x4 TUs with distinct preds."""

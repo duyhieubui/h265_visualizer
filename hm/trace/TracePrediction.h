@@ -43,6 +43,13 @@ void capturePrediction(Int x, Int y, Int width, Int height,
 bool getPrediction(Int x, Int y, Int width, Int height,
                    ComponentID compID, std::vector<int16_t>& out);
 
+// Crop prediction samples for a sub-region out of a captured block that
+// contains it (used for inter PUs: motion compensation captures once per CU,
+// and each PU is a sub-region of that capture). Exact matches also succeed.
+// Returns false if no containing block was captured.
+bool getPredictionRegion(Int x, Int y, Int width, Int height,
+                         ComponentID compID, std::vector<int16_t>& out);
+
 // Copy per-TU decoded data into the stash. Both the quantized coefficients
 // and the inverse-transformed residual are transient during reconstruction,
 // so they are captured at the exact TU leaf sites (TDecCu::xIntraRecBlk and
