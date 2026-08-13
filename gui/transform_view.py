@@ -209,14 +209,13 @@ class TransformPanel(QWidget):
                 inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
             return inverse_transform(inverse_quant, self._bit_depth, use_dst)
         elif stage == 2:
-            if residual is not None:
-                return forward_transform(residual, self._bit_depth, use_dst)
-            if coeff is None:
+            # Pre-quantization transform coefficients exist only when an
+            # encoder/decoder residual is actually available (ENCODER_TRACE /
+            # DECODER_TRACE). They cannot be reconstructed from the quantized
+            # levels in the bitstream, so do not synthesize them.
+            if residual is None:
                 return None
-            if inverse_quant is None:
-                inverse_quant = inverse_quantize(coeff, self._qp, self._bit_depth, is_chroma)
-            res = inverse_transform(inverse_quant, self._bit_depth, use_dst)
-            return forward_transform(res, self._bit_depth, use_dst)
+            return forward_transform(residual, self._bit_depth, use_dst)
         elif stage == 3:
             return coeff
         elif stage == 4:
