@@ -127,10 +127,11 @@ class TestResidualMagnitude:
 class TestInverseQuantize:
     def test_identity_magnitudes(self):
         coeffs = np.array([[1, 0], [0, 0]], dtype=np.int16)
-        # QP = 0, 8-bit: base_qp = 48, per=8 rem=0, i_transform_shift=15-8-1=6,
-        # right_shift = 6-(6+8) = -8 -> left shift of 8
+        # QP = 0, 8-bit: qpBdOffset = 6*(bitDepth-8) = 0, so base_qp = 0,
+        # per = 0 rem = 0 (levelScale[0] = 40),
+        # i_transform_shift = 15-8-1 = 6, right_shift = 6-(6+0) = 0
         out = inverse_quantize(coeffs, 0, 8, is_chroma=False)
-        assert out[0, 0] == 1 * 40 * 256
+        assert out[0, 0] == 1 * 40
         assert out[0, 1] == 0
 
     def test_chroma_qp_mapping(self):

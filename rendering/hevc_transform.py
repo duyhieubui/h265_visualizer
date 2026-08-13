@@ -149,7 +149,8 @@ def _get_dst_matrix_4() -> np.ndarray:
 
 
 def _compute_base_qp(qp: int, bit_depth: int, is_chroma: bool) -> int:
-    qp_bd_offset = 6 * bit_depth
+    # Matches HM: qpBdOffset = 6 * (bitDepth - 8); 0 for 8-bit content.
+    qp_bd_offset = 6 * (bit_depth - 8)
     if not is_chroma:
         return qp + qp_bd_offset
     qpi = max(-qp_bd_offset, min(57, qp))

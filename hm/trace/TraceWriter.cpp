@@ -6,6 +6,7 @@
 #include "TraceWriter.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <vector>
@@ -175,6 +176,33 @@ static void encode_mv(MsgpackBuffer& buf, const MVData& mv) {
     buf.write_i32(mv.y_qpel);
 }
 
+// Chroma shape for a TU with luma dimensions (lumaH, lumaW). Normally the
+// chroma region is half the luma TU, but a 4x4 luma TU steps the chroma TU
+// up to the parent CU size, so the chroma data can exceed
+// (height>>1)*(width>>1). Infer the shape from the actual data size in that
+// case (chroma blocks are square).
+static std::vector<int> chroma_shape(const std::vector<int16_t>& data, int lumaH, int lumaW) {
+    int stdH = lumaH >> 1;
+    int stdW = lumaW >> 1;
+    int dataSize = (int)data.size();
+    if (dataSize > 0 && dataSize != stdH * stdW) {
+        int side = (int)std::sqrt((double)dataSize);
+        return {side, side};
+    }
+    return {stdH, stdW};
+}
+
+static std::vector<int> chroma_shape_i32(const std::vector<int32_t>& data, int lumaH, int lumaW) {
+    int stdH = lumaH >> 1;
+    int stdW = lumaW >> 1;
+    int dataSize = (int)data.size();
+    if (dataSize > 0 && dataSize != stdH * stdW) {
+        int side = (int)std::sqrt((double)dataSize);
+        return {side, side};
+    }
+    return {stdH, stdW};
+}
+
 static void encode_pu(MsgpackBuffer& buf, const PUData& pu) {
     buf.write_map_header(12);
     buf.write_str("x");                   buf.write_i32(pu.x);
@@ -205,20 +233,20 @@ static void encode_tu(MsgpackBuffer& buf, const TUData& tu) {
     buf.write_str("cbf_cb");      buf.write_i32(tu.cbf_cb);
     buf.write_str("cbf_cr");      buf.write_i32(tu.cbf_cr);
     buf.write_str("coeff_y");     encode_array(buf, tu.coeff_y, {(int)tu.height, (int)tu.width});
-    buf.write_str("coeff_cb");    encode_array(buf, tu.coeff_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
-    buf.write_str("coeff_cr");    encode_array(buf, tu.coeff_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("coeff_cb");    encode_array(buf, tu.coeff_cb, chroma_shape_i32(tu.coeff_cb, tu.height, tu.width));
+    buf.write_str("coeff_cr");    encode_array(buf, tu.coeff_cr, chroma_shape_i32(tu.coeff_cr, tu.height, tu.width));
     buf.write_str("recon_y");     encode_array_i16(buf, tu.recon_y, {(int)tu.height, (int)tu.width});
-    buf.write_str("recon_cb");    encode_array_i16(buf, tu.recon_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
-    buf.write_str("recon_cr");    encode_array_i16(buf, tu.recon_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("recon_cb");    encode_array_i16(buf, tu.recon_cb, chroma_shape(tu.recon_cb, tu.height, tu.width));
+    buf.write_str("recon_cr");    encode_array_i16(buf, tu.recon_cr, chroma_shape(tu.recon_cr, tu.height, tu.width));
     buf.write_str("inverse_quant_y");   encode_array_i16(buf, tu.inverse_quant_y, {(int)tu.height, (int)tu.width});
-    buf.write_str("inverse_quant_cb");  encode_array_i16(buf, tu.inverse_quant_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
-    buf.write_str("inverse_quant_cr");  encode_array_i16(buf, tu.inverse_quant_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("inverse_quant_cb");  encode_array_i16(buf, tu.inverse_quant_cb, chroma_shape(tu.inverse_quant_cb, tu.height, tu.width));
+    buf.write_str("inverse_quant_cr");  encode_array_i16(buf, tu.inverse_quant_cr, chroma_shape(tu.inverse_quant_cr, tu.height, tu.width));
     buf.write_str("residual_y");   encode_array_i16(buf, tu.residual_y, {(int)tu.height, (int)tu.width});
-    buf.write_str("residual_cb");  encode_array_i16(buf, tu.residual_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
-    buf.write_str("residual_cr");  encode_array_i16(buf, tu.residual_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("residual_cb");  encode_array_i16(buf, tu.residual_cb, chroma_shape(tu.residual_cb, tu.height, tu.width));
+    buf.write_str("residual_cr");  encode_array_i16(buf, tu.residual_cr, chroma_shape(tu.residual_cr, tu.height, tu.width));
     buf.write_str("prediction_y"); encode_array_i16(buf, tu.prediction_y, {(int)tu.height, (int)tu.width});
-    buf.write_str("prediction_cb"); encode_array_i16(buf, tu.prediction_cb, {(int)(tu.height>>1), (int)(tu.width>>1)});
-    buf.write_str("prediction_cr"); encode_array_i16(buf, tu.prediction_cr, {(int)(tu.height>>1), (int)(tu.width>>1)});
+    buf.write_str("prediction_cb"); encode_array_i16(buf, tu.prediction_cb, chroma_shape(tu.prediction_cb, tu.height, tu.width));
+    buf.write_str("prediction_cr"); encode_array_i16(buf, tu.prediction_cr, chroma_shape(tu.prediction_cr, tu.height, tu.width));
 }
 
 // Encode ModeCandidate as a msgpack map
