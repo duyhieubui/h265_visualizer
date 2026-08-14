@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 )
 
 from backend.hm_trace import ModeCandidate
+from gui.prediction_view import intra_mode_name
 
 
 class SearchPanel(QWidget):
@@ -33,10 +34,13 @@ class SearchPanel(QWidget):
         layout.addWidget(self._status_label)
 
         self._table = QTableWidget()
-        self._table.setColumnCount(8)
+        self._table.setColumnCount(11)
         self._table.setHorizontalHeaderLabels([
             "Candidate",
             "Partition",
+            "Intra mode",
+            "Ref",
+            "MV",
             "Bits",
             "Distortion",
             "SATD",
@@ -54,11 +58,22 @@ class SearchPanel(QWidget):
         for row, mc in enumerate(candidates):
             self._set_cell(row, 0, mc.candidate_type)
             self._set_cell(row, 1, mc.partition_mode)
-            self._set_cell(row, 2, str(mc.bits))
-            self._set_cell(row, 3, str(mc.distortion))
-            self._set_cell(row, 4, str(mc.satd) if mc.satd else "-")
-            self._set_cell(row, 5, str(mc.sad) if mc.sad else "-")
-            self._set_cell(row, 6, f"{mc.rd_cost:.1f}")
+            if mc.intra_mode is not None and mc.intra_mode >= 0:
+                self._set_cell(row, 2, intra_mode_name(mc.intra_mode))
+            else:
+                self._set_cell(row, 2, "-")
+            self._set_cell(row, 3, str(mc.ref_idx) if mc.ref_idx is not None else "-")
+            if mc.mv is not None:
+                self._set_cell(
+                    row, 4, f"({mc.mv.x_qpel}, {mc.mv.y_qpel})"
+                )
+            else:
+                self._set_cell(row, 4, "-")
+            self._set_cell(row, 5, str(mc.bits))
+            self._set_cell(row, 6, str(mc.distortion))
+            self._set_cell(row, 7, str(mc.satd) if mc.satd else "-")
+            self._set_cell(row, 8, str(mc.sad) if mc.sad else "-")
+            self._set_cell(row, 9, f"{mc.rd_cost:.1f}")
 
             status = "BEST" if mc.selected_flag else ""
             item = QTableWidgetItem(status)
@@ -66,7 +81,7 @@ class SearchPanel(QWidget):
                 item.setForeground(Qt.GlobalColor.green)
                 from PyQt6.QtGui import QFont
                 item.setFont(QFont("", weight=QFont.Weight.Bold))
-            self._table.setItem(row, 7, item)
+            self._table.setItem(row, 10, item)
 
         if candidates:
             best = min(candidates, key=lambda c: c.rd_cost)

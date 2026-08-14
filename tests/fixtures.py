@@ -28,6 +28,7 @@ FIXTURE_YUV_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.yuv"
 FIXTURE_TRACE_HM_DEC = FIXTURE_DIR / "test_64x64_5frames_dec.hmtrace"
 FIXTURE_ENC_CFG = FIXTURE_DIR / "encoder_test.cfg"
 FIXTURE_ENC_TRACE = FIXTURE_DIR / "test_64x64_5frames_enc.hmtrace"
+FIXTURE_ENC_TRACE_PFRAMES = FIXTURE_DIR / "test_64x64_5frames_pframes_enc.hmtrace"
 FIXTURE_HEVC_PFrames = FIXTURE_DIR / "test_64x64_5frames_pframes.hevc"
 FIXTURE_YUV_PFrames_DEC = FIXTURE_DIR / "test_64x64_5frames_pframes_dec.yuv"
 FIXTURE_TRACE_HM_DEC_PFRAMES = FIXTURE_DIR / "test_64x64_5frames_pframes_dec.hmtrace"
@@ -144,6 +145,8 @@ def generate_all() -> dict[str, Path]:
         paths_dict["hevc_pframes"] = pf
         if FIXTURE_TRACE_HM_DEC_PFRAMES.exists():
             paths_dict["dec_trace_pframes"] = FIXTURE_TRACE_HM_DEC_PFRAMES
+        if FIXTURE_ENC_TRACE_PFRAMES.exists():
+            paths_dict["enc_trace_pframes"] = FIXTURE_ENC_TRACE_PFRAMES
     return paths_dict
 
 
@@ -179,6 +182,7 @@ def generate_pframe_bitstream() -> Path | None:
                 "-o", str(FIXTURE_DIR / "test_64x64_5frames_pframes_recon.yuv"),
                 "--SourceWidth=64", "--SourceHeight=64",
                 "--FramesToBeEncoded=5", "--FrameRate=25",
+                f"--TraceOutput={FIXTURE_ENC_TRACE_PFRAMES}",
             ],
             cwd=str(paths.PROJECT_ROOT),
             check=True,

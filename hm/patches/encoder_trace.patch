@@ -1,84 +1,41 @@
 # HM Encoder Trace Patch (HM-18.0)
 #
 # Instruments the HM-18.0 encoder to emit encoder-only trace data:
-# mode candidates, RD costs, motion-search history, original samples.
+# mode candidates, RD costs, original samples.
 #
-# Verified instrumentation points (from HM-18.0 source/Lib/TLibEncoder):
+# Implemented (see hm/trace/EncTraceCollector.cpp + TEncCu.cpp hooks):
 #
-#   TEncTop::encode()              — encoder entry point
-#   TEncCu::compressCU()           — CU-level mode decision
-#   TEncCu::xCompressCU()          — recursive CU compression
-#   TEncSearch::xSearchEstimateInter()  — inter mode search
-#   TEncSearch::xSearchEstimateIntra()  — intra mode search
-#   TEncSearch::predInterSearch()       — motion estimation
-#   TEncSearch::xMotionEstimation()     — integer/fractional ME
-#   TEncCu::xCheckRDCostMerge2Nx2N()    — merge candidate RD
-#   TEncCu::xCheckRDCostInter()         — inter candidate RD
-#   TEncCu::xCheckRDCostIntra()         — intra candidate RD
-#   TComTrQuant::transformNxN()         — forward transform
-#   TComTrQuant::rateDistOptQuant()     — RDOQ
+#   TEncCu::compressCtu()               — encBeginCTU()/encEndCTU() around
+#                                         the per-CTU RDO search (candidate
+#                                         stash scope)
+#   TEncCu::xCheckRDCostMerge2Nx2N()    — recordMergeCandidate() per merge
+#                                         candidate (both uiNoResidual passes)
+#   TEncCu::xCheckRDCostInter()         — recordEncCandidate("Inter")
+#   TEncCu::xCheckRDCostIntra()         — recordEncCandidate("Intra")
+#   TEncCu::xCheckIntraPCM()            — recordEncCandidate("PCM")
+#
+# Each record captures: candidate type, partition mode, intra mode, ref idx,
+# quarter-pel MV, bits, distortion, lambda, RD cost. All records for one CTU
+# are stashed in EncTraceCollector; after the search, collectEncCTU groups them
+# by CU region, sorts cheapest-first, ranks them, and sets selected_flag on the
+# minimum-cost candidate. collectBestMode() remains a fallback for regions
+# where no candidate was recorded (e.g. boundary CTUs).
+#
+# Previously implemented:
+#   TEncCu::xCompressCU()  — collectEncCTU(rpcBestCU) at uiDepth==0 (best-mode
+#                            snapshot + original samples via getPicYuvOrg)
+#   TEncTop::encode()      — picture-level collection (collectEncPicture)
+#
+# Planned (not yet implemented):
+#   TEncSearch::xMotionEstimation()  — per-position motion-search history
+#   TEncSearch::xSearchEstimateIntra — per-mode intra SATD history
+#   TComTrQuant::transformNxN / rateDistOptQuant — RDOQ decisions
 #
 # Apply:
 #   cd third_party/HM
 #   git apply ../../hm/patches/cmake_trace_integration.patch
 #   git apply ../../hm/patches/encoder_trace.patch
 #
-# Status: DRAFT — per spec §42, encoder instrumentation is the LAST step.
-# Do not apply until the decoder trace flow is fully working.
-#
-# === Instrumentation approach ===
-#
-# 1. TEncCu::xCompressCU
-#    For each candidate mode evaluated:
-#      traceWriter.writeModeCandidate(
-#          candidateType,     // "Inter", "Intra", "Merge"
-#          partitionMode,     // "2Nx2N", "2NxN", "Nx2N", etc.
-#          intraMode,         // 0-34 for intra, -1 for inter
-#          refIdx,            // reference index
-#          mvHor, mvVer,      // motion vector
-#          mvpIdx,            // MVP candidate index
-#          bits,              // estimated bits
-#          distortion,        // SSD
-#          sad, satd,         // cost metrics
-#          lambda,            // Lagrange multiplier
-#          rdCost,            // final RD cost
-#          rank,              // candidate rank
-#          selected           // true if this was chosen
-#      );
-#
-# 2. TEncSearch::xMotionEstimation
-#    For each search position evaluated:
-#      traceWriter.writeMotionSearchCandidate(
-#          x, y,              // search position
-#          sad,               // SAD at this position
-#          satd,              // SATD at this position
-#          isBest             // best so far?
-#      );
-#
-# 3. TEncSearch::xSearchEstimateIntra
-#    For each intra mode evaluated:
-#      traceWriter.writeIntraCandidate(
-#          mode,              // 0-34
-#          satd,              // SATD cost
-#          bits,              // estimated bits
-#          rdCost,            // RD cost
-#          isBest             // best mode?
-#      );
-#
-# 4. TComTrQuant::transformNxN
-#    Before quantization:
-#      traceWriter.writeTransformCoeff(
-#          preQuantCoeff,    // transform coefficients before quantization
-#          width, height,
-#          component
-#      );
-#
-# 5. TComTrQuant::rateDistOptQuant
-#    During RDOQ:
-#      traceWriter.writeRDOQDecision(
-#          coeffIdx,          // coefficient index
-#          preQuantVal,       // value before RDOQ
-#          postQuantVal,      // value after RDOQ
-#          rdCostKeep,        // RD cost if kept
-#          rdCostZero         // RD cost if zeroed
-#      );
+# Per spec §42 the encoder trace is the last flow; the RDO candidate capture
+# above is the part needed for the Search/RDO view (spec §16).
+

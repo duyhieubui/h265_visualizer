@@ -13,6 +13,7 @@
 
 #include <string>
 #include <vector>
+#include <algorithm>
 #include <ctime>
 
 namespace trace {
@@ -148,6 +149,120 @@ ModeCandidate collectBestMode(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth)
     return mc;
 }
 
+// ---- RDO candidate capture ----
+//
+// Every mode candidate evaluated during xCompressCU is stashed here, keyed by
+// the region (pel position + width) the CU under test covers. When the CTU
+// finishes, collectEncCTU groups the stash by region and attaches each leaf
+// CU's candidate list (sorted by RD cost, selected_flag on the cheapest).
+
+struct EncCandidateStash {
+    Int x, y, width;
+    std::string candidate_type;
+    std::string partition_mode;
+    Int intra_mode;
+    Int ref_idx;
+    MVData mv;
+    Bool has_mv;
+    Int bits;
+    Int distortion;
+    Double rd_lambda;
+    Double rd_cost;
+};
+
+static std::vector<EncCandidateStash> g_encCandidates;
+static Bool g_encCaptureActive = false;
+
+void encBeginCTU() {
+    g_encCaptureActive = true;
+    g_encCandidates.clear();
+}
+
+void encEndCTU() {
+    g_encCaptureActive = false;
+    g_encCandidates.clear();
+}
+
+void recordEncCandidate(TComDataCU* pcCU, const std::string& candidateType, Double lambda) {
+    if (!g_encCaptureActive || pcCU == NULL) return;
+    EncCandidateStash c;
+    c.x = pcCU->getCUPelX();
+    c.y = pcCU->getCUPelY();
+    c.width = pcCU->getWidth(0);
+    c.candidate_type = candidateType;
+    c.partition_mode = partSizeToString(pcCU->getPartitionSize(0));
+    c.intra_mode = -1;
+    c.ref_idx = -1;
+    c.has_mv = false;
+    c.mv.x_qpel = 0;
+    c.mv.y_qpel = 0;
+    c.bits = (int)pcCU->getTotalBits();
+    c.distortion = (int)pcCU->getTotalDistortion();
+    c.rd_lambda = lambda;
+    c.rd_cost = pcCU->getTotalCost();
+
+    if (pcCU->getPredictionMode(0) == MODE_INTRA) {
+        c.intra_mode = pcCU->getIntraDir(CHANNEL_TYPE_LUMA, 0);
+    } else {
+        Int interDir = pcCU->getInterDir(0);
+        if (interDir > 0) {
+            RefPicList list = (interDir & 1) ? REF_PIC_LIST_0 : REF_PIC_LIST_1;
+            c.ref_idx = pcCU->getCUMvField(list)->getRefIdx(0);
+            TComMv mv = pcCU->getCUMvField(list)->getMv(0);
+            c.has_mv = true;
+            c.mv.x_qpel = mv.getHor();
+            c.mv.y_qpel = mv.getVer();
+        }
+    }
+    g_encCandidates.push_back(c);
+}
+
+// Label a merge/skip candidate by its merge candidate index.
+void recordMergeCandidate(TComDataCU* pcCU, UInt uiMergeCand, Double lambda) {
+    std::string label = "Merge " + std::to_string((int)uiMergeCand);
+    recordEncCandidate(pcCU, label, lambda);
+}
+
+// All candidates evaluated for one region, cheapest RD cost first.
+static std::vector<ModeCandidate> encCandidatesForRegion(Int x, Int y, Int width) {
+    std::vector<ModeCandidate> out;
+    for (size_t i = 0; i < g_encCandidates.size(); i++) {
+        const EncCandidateStash& c = g_encCandidates[i];
+        if (c.x != x || c.y != y || c.width != width) continue;
+        ModeCandidate mc;
+        mc.candidate_type = c.candidate_type;
+        mc.partition_mode = c.partition_mode;
+        mc.intra_mode = c.intra_mode;
+        mc.ref_idx = c.ref_idx;
+        mc.mv = NULL;
+        if (c.has_mv) {
+            mc.mv = new MVData();
+            mc.mv->x_qpel = c.mv.x_qpel;
+            mc.mv->y_qpel = c.mv.y_qpel;
+        }
+        mc.mvp_idx = -1;
+        mc.bits = c.bits;
+        mc.distortion = c.distortion;
+        mc.sad = 0;
+        mc.satd = 0;
+        mc.rd_lambda = c.rd_lambda;
+        mc.rd_cost = c.rd_cost;
+        mc.candidate_rank = 0;
+        mc.selected_flag = false;
+        out.push_back(mc);
+    }
+    if (out.size() > 1) {
+        std::sort(out.begin(), out.end(), [](const ModeCandidate& a, const ModeCandidate& b) {
+            return a.rd_cost < b.rd_cost;
+        });
+    }
+    for (size_t i = 0; i < out.size(); i++) {
+        out[i].candidate_rank = (int)i;
+    }
+    if (!out.empty()) out[0].selected_flag = true;
+    return out;
+}
+
 // Collect a CU and its children for the encoder trace
 CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* pcPic) {
     CUData cu;
@@ -164,8 +279,11 @@ CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* 
     // Collect original samples
     collectOriginalSamples(pcPic, cu);
 
-    // Collect mode candidate (best mode)
-    cu.mode_candidates.push_back(collectBestMode(pCtu, uiAbsPartIdx, uiDepth));
+    // Collect mode candidates evaluated for this region during RDO search
+    cu.mode_candidates = encCandidatesForRegion(cu.x, cu.y, cu.width);
+    if (cu.mode_candidates.empty()) {
+        cu.mode_candidates.push_back(collectBestMode(pCtu, uiAbsPartIdx, uiDepth));
+    }
 
     // Check for children (split)
     Bool bSplit = pCtu->getDepth(uiAbsPartIdx) > uiDepth;

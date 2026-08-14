@@ -26,6 +26,7 @@ from tests.fixtures import (
     FIXTURE_YUV_HM_DEC,
     FIXTURE_TRACE_HM_DEC,
     FIXTURE_ENC_TRACE,
+    FIXTURE_ENC_TRACE_PFRAMES,
     FIXTURE_HEVC_PFrames,
     FIXTURE_YUV_PFrames_DEC,
     FIXTURE_TRACE_HM_DEC_PFRAMES,
@@ -659,6 +660,41 @@ class TestRealHMEncoderTrace:
                         for mc in cu.mode_candidates:
                             assert mc.rd_cost >= 0.0
 
+    def test_enc_trace_candidates_sorted_by_rd_cost(self):
+        """Candidate lists should be sorted cheapest-first with ranks."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(0)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            for ctu in pic.ctus:
+                for cu in ctu.cus:
+                    costs = [mc.rd_cost for mc in cu.mode_candidates]
+                    assert costs == sorted(costs)
+                    for rank, mc in enumerate(cu.mode_candidates):
+                        assert mc.candidate_rank == rank
+
+    def test_enc_trace_single_selected_min_cost(self):
+        """Exactly one candidate per CU is selected: the cheapest."""
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in ctu.cus:
+                        assert len(cu.mode_candidates) > 0
+                        sel = [mc for mc in cu.mode_candidates if mc.selected_flag]
+                        assert len(sel) == 1, f"CU ({cu.x},{cu.y}) bad selection count"
+                        assert sel[0] is min(
+                            cu.mode_candidates, key=lambda mc: mc.rd_cost
+                        )
+
     def test_enc_trace_cu_tree_has_children(self):
         """Depth-0 CUs should have children (splits)."""
         from backend.trace_reader import TraceReader
@@ -694,6 +730,81 @@ class TestRealHMEncoderTrace:
         assert mc2.distortion == 27696
         assert abs(mc2.rd_cost - 48079.75) < 0.01
         assert mc2.selected_flag is True
+
+
+@hm_available
+class TestRealHMEncoderTracePframes:
+    """Integration: P-frame encoder trace carries full RDO candidate lists."""
+
+    def test_enc_pframe_trace_exists(self):
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        assert FIXTURE_ENC_TRACE_PFRAMES.stat().st_size > 0
+
+    def _iter_cus(self):
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE_PFRAMES) as reader:
+            assert reader.picture_count == FRAMES
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+                for ctu in pic.ctus:
+                    yield from self._walk(ctu.cus)
+
+    @staticmethod
+    def _walk(cus):
+        for cu in cus:
+            yield cu
+            yield from TestRealHMEncoderTracePframes._walk(cu.children)
+
+    def test_pframe_candidates_include_all_mode_types(self):
+        """P-frame CUs should have Merge, Inter and Intra candidates."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        types = set()
+        count = 0
+        for cu in self._iter_cus():
+            for mc in cu.mode_candidates:
+                types.add(mc.candidate_type)
+                count += 1
+                assert mc.rd_cost >= 0.0
+        assert count > 0
+        assert any(t.startswith("Merge") for t in types)
+        assert "Inter" in types
+        assert "Intra" in types
+
+    def test_pframe_selected_matches_final_cu(self):
+        """The BEST candidate should match the final CU's mode data."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        checked = 0
+        for cu in self._iter_cus():
+            sel = [mc for mc in cu.mode_candidates if mc.selected_flag]
+            if not sel:
+                continue
+            best = min(cu.mode_candidates, key=lambda mc: mc.rd_cost)
+            assert sel[0] is best
+            if cu.skip_flag:
+                assert best.candidate_type.startswith("Merge")
+            checked += 1
+        assert checked > 0
+
+    def test_pframe_motion_vector_present(self):
+        """Inter candidates should carry a quarter-pel MV."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        seen = 0
+        for cu in self._iter_cus():
+            for mc in cu.mode_candidates:
+                if mc.candidate_type == "Inter" and mc.rd_cost < 1e9:
+                    assert mc.mv is not None
+                    assert mc.ref_idx is not None
+                    assert mc.ref_idx >= 0
+                    seen += 1
+        assert seen > 0
 
 
 @hm_available

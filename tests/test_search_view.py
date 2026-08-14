@@ -1,0 +1,94 @@
+"""Tests for the encoder Search/RDO panel (spec §16)."""
+
+from __future__ import annotations
+
+from backend.hm_trace import ModeCandidate, MotionVector
+from gui.search_view import SearchPanel
+
+
+def _candidates() -> list[ModeCandidate]:
+    return [
+        ModeCandidate(
+            candidate_type="Merge 0", partition_mode="2Nx2N",
+            intra_mode=-1, ref_idx=0, mv=MotionVector(x_qpel=0, y_qpel=0),
+            bits=96, distortion=23523, rd_cost=56033.0,
+            candidate_rank=0, selected_flag=True,
+        ),
+        ModeCandidate(
+            candidate_type="Inter", partition_mode="nRx2N",
+            intra_mode=-1, ref_idx=0, mv=MotionVector(x_qpel=246, y_qpel=242),
+            bits=101, distortion=23523, rd_cost=57726.2,
+            candidate_rank=1, selected_flag=False,
+        ),
+        ModeCandidate(
+            candidate_type="Intra", partition_mode="2Nx2N",
+            intra_mode=26,
+            bits=390, distortion=161923, rd_cost=293994.8,
+            candidate_rank=2, selected_flag=False,
+        ),
+    ]
+
+
+class TestSearchPanel:
+    def test_initial_state_is_empty(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        assert panel._table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
+
+    def test_show_candidates_renders_rows(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+
+        assert panel._table.rowCount() == 3
+        assert panel._table.item(0, 0).text() == "Merge 0"
+        assert panel._table.item(1, 0).text() == "Inter"
+        assert panel._table.item(2, 0).text() == "Intra"
+
+    def test_best_row_flagged(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+
+        assert panel._table.item(0, 10).text() == "BEST"
+        assert panel._table.item(1, 10).text() == ""
+        assert panel._table.item(2, 10).text() == ""
+        assert "3 candidates" in panel._status_label.text()
+
+    def test_intra_mode_name_displayed(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+
+        assert panel._table.item(0, 2).text() == "-"
+        assert panel._table.item(2, 2).text() == "Vertical"
+
+    def test_mv_and_ref_displayed(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+
+        assert panel._table.item(0, 3).text() == "0"
+        assert panel._table.item(0, 4).text() == "(0, 0)"
+        assert panel._table.item(1, 4).text() == "(246, 242)"
+        assert panel._table.item(2, 3).text() == "-"
+        assert panel._table.item(2, 4).text() == "-"
+
+    def test_cost_columns(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+
+        assert panel._table.item(0, 5).text() == "96"
+        assert panel._table.item(0, 6).text() == "23523"
+        assert panel._table.item(0, 9).text() == "56033.0"
+
+    def test_show_empty(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_candidates(_candidates())
+        panel.show_empty()
+
+        assert panel._table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
