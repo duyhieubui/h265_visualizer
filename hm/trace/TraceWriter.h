@@ -127,6 +127,24 @@ struct IntraCandidate {
         rd_lambda(0.0), rd_cost(0.0), candidate_rank(0), selected_flag(false) {}
 };
 
+// MVP candidate record (encoder trace): one row per AMVP candidate evaluated
+// in TEncSearch::xEstimateMvPredAMVP (spec §16 "MVP candidate", §21 "AMVP").
+// template_cost is the template-matching SAD HM used to rank candidates.
+struct MvpCandidate {
+    int ref_list;          // 0 = L0, 1 = L1
+    int ref_idx;
+    int mvp_idx;           // candidate index within the AMVP list
+    MVData mv;
+    int template_cost;     // template matching cost (distortion)
+    int candidate_rank;
+    bool selected_flag;
+
+    MvpCandidate() : ref_list(-1), ref_idx(-1), mvp_idx(-1),
+        template_cost(0), candidate_rank(0), selected_flag(false) {
+        mv.x_qpel = 0; mv.y_qpel = 0;
+    }
+};
+
 struct CUData {
     int x, y, width, height;
     int depth;
@@ -139,6 +157,7 @@ struct CUData {
     std::vector<CUData> children;
     std::vector<ModeCandidate> mode_candidates;
     std::vector<IntraCandidate> intra_candidates;
+    std::vector<MvpCandidate> mvp_candidates;
     // Original samples (encoder trace)
     std::vector<int16_t> original_y;
     std::vector<int16_t> original_cb;

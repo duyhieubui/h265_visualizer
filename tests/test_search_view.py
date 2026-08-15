@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from backend.hm_trace import IntraCandidate, ModeCandidate, MotionVector
+from backend.hm_trace import IntraCandidate, ModeCandidate, MotionVector, MvpCandidate
 from gui.search_view import SearchPanel
 
 
@@ -170,4 +170,51 @@ class TestIntraSearchPanel:
         panel.show_empty()
 
         assert panel._intra_table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
+
+
+def _mvp_candidates() -> list[MvpCandidate]:
+    return [
+        MvpCandidate(
+            ref_list=0, ref_idx=0, mvp_idx=0,
+            mv=MotionVector(x_qpel=0, y_qpel=0),
+            template_cost=164893, candidate_rank=0, selected_flag=True,
+        ),
+        MvpCandidate(
+            ref_list=0, ref_idx=0, mvp_idx=1,
+            mv=MotionVector(x_qpel=8, y_qpel=-4),
+            template_cost=165200, candidate_rank=1, selected_flag=False,
+        ),
+    ]
+
+
+class TestMvpPanel:
+    def test_show_mvp_renders_rows(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_mvp_candidates(_mvp_candidates())
+
+        assert panel._mvp_table.rowCount() == 2
+        assert panel._mvp_table.item(0, 0).text() == "L0"
+        assert panel._mvp_table.item(0, 1).text() == "0"
+        assert panel._mvp_table.item(0, 2).text() == "0"
+        assert panel._mvp_table.item(0, 3).text() == "(0, 0)"
+        assert panel._mvp_table.item(0, 4).text() == "164893"
+
+    def test_selected_mvp_flagged(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_mvp_candidates(_mvp_candidates())
+
+        assert panel._mvp_table.item(0, 5).text() == "SELECTED"
+        assert panel._mvp_table.item(1, 5).text() == ""
+        assert "2 candidates" in panel._mvp_box.title()
+
+    def test_show_empty_resets_mvp(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_mvp_candidates(_mvp_candidates())
+        panel.show_empty()
+
+        assert panel._mvp_table.rowCount() == 0
         assert "No encoder trace data" in panel._status_label.text()

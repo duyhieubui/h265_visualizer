@@ -902,7 +902,7 @@ Provide synchronized zoom between current/reference views if practical.
 
 ---
 
-# 16. Encoder Search / RDO View
+# 16. Encoder Search / RDO View (Implemented)
 
 This view is available only when an HM encoder trace exists.
 
@@ -941,6 +941,21 @@ Store fields where available:
 - RD cost
 - candidate rank
 - selected flag
+
+## Implementation
+
+- **RDO candidates table:** `TEncCu` mode-decision hooks
+  (`xCheckRDCostIntra`/`xCheckRDCostInter`/`xCheckRDCostMerge2Nx2N`/
+  `xCheckIntraPCM`) record one `ModeCandidate` per evaluated mode, attached to
+  each leaf CU as `mode_candidates`, sorted by RD cost with the best flagged.
+- **MVP / AMVP candidates table:** `TEncSearch::xEstimateMvPredAMVP` is
+  instrumented to capture the AMVP candidate list per inter PU
+  (`encBeginMvpSearch`/`recordMvpCandidate`/`encEndMvpSearch`). Each
+  `MvpCandidate` carries the candidate MV, its template-matching cost, its
+  AMVP index, and which index the encoder selected. Attached to inter CUs as
+  `mvp_candidates` (2Nx2N PUs match by exact region).
+- **GUI:** the Search inspector tab shows the RDO candidate table, the intra
+  search history (§17), and the MVP candidates table.
 
 ---
 
@@ -2452,7 +2467,7 @@ This Git requirement applies to all development milestones and to both Python an
 
 # 49. Implementation Status
 
-All 9 milestones are complete. 75+ git commits. 268 tests, all passing.
+All 9 milestones are complete. 77+ git commits. 276 tests, all passing.
 
 ## Milestone Summary
 
@@ -2514,6 +2529,7 @@ All 9 milestones are complete. 75+ git commits. 268 tests, all passing.
 - [x] C++ TraceCollector (decoder: CU/PU/TU tree, coefficients, recon samples from getPicYuvRec)
 - [x] C++ EncTraceCollector (encoder: original samples from getPicYuvOrg, mode candidates)
 - [x] C++ IntraCandidate (encoder: per-mode intra SATD/bits/cost + predicted block, spec §17)
+- [x] C++ MvpCandidate (encoder: AMVP candidates with template cost + selected index, spec §16/§21)
 - [x] Coefficient extraction using block position (x,y) relative to CTU origin for correct buffer offset
 - [x] Python TraceReader (lazy loading, zstd/raw msgpack auto-detection)
 - [x] Python trace schema with full model <-> trace round-trip
@@ -2539,6 +2555,7 @@ All 9 milestones are complete. 75+ git commits. 268 tests, all passing.
 - [x] References (L0/L1 reference picture display, block highlight via MV offset)
 - [x] Search (encoder mode candidates table with RD cost/bits/distortion/SATD/SAD, BEST highlight)
 - [x] Search intra search history (full 35-mode SATD/bits/cost table, SELECTED highlight, per-mode prediction block preview on click, spec §17)
+- [x] Search MVP candidates (AMVP candidate table with MV, template cost, SELECTED highlight, spec §16)
 - [x] Statistics (QP/mode/depth distribution tables)
 - [x] Raw (hex dump of NAL unit RBSP payload)
 

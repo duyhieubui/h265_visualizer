@@ -10,6 +10,7 @@ from backend.hm_trace import (
     SCHEMA_VERSION,
     IntraCandidate,
     ModeCandidate,
+    MvpCandidate,
     assemble_reconstruction_planes,
     ctu_to_trace_dict,
     cu_to_trace_dict,
@@ -377,6 +378,53 @@ class TestIntraCandidate:
     def test_source_is_encoder(self):
         ic = IntraCandidate(intra_mode=1)
         assert ic.source == DataSource.ENCODER_TRACE
+
+
+class TestMvpCandidate:
+    def test_roundtrip(self):
+        mc = MvpCandidate(
+            ref_list=0,
+            ref_idx=0,
+            mvp_idx=1,
+            mv=MotionVector(x_qpel=8, y_qpel=-12),
+            template_cost=31480,
+            candidate_rank=1,
+            selected_flag=False,
+        )
+        d = mc.to_trace_dict()
+        assert d["ref_list"] == 0
+        assert d["mvp_idx"] == 1
+        assert d["mv"] == {"x_qpel": 8, "y_qpel": -12}
+        assert d["template_cost"] == 31480
+
+        mc2 = MvpCandidate.from_trace_dict(d)
+        assert mc2.ref_list == 0
+        assert mc2.mvp_idx == 1
+        assert mc2.mv is not None
+        assert mc2.mv.x_qpel == 8
+        assert mc2.mv.y_qpel == -12
+        assert mc2.template_cost == 31480
+        assert mc2.selected_flag is False
+
+    def test_cu_with_mvp_candidates_roundtrip(self):
+        cu = CU(x=0, y=0, width=32, height=32, depth=0, pred_mode="INTER")
+        cu.mvp_candidates.append(
+            MvpCandidate(ref_list=0, ref_idx=0, mvp_idx=0,
+                         mv=MotionVector(x_qpel=4, y_qpel=4),
+                         template_cost=1234, selected_flag=True)
+        )
+        d = cu_to_trace_dict(cu)
+        assert len(d["mvp_candidates"]) == 1
+
+        cu2 = trace_dict_to_cu(d)
+        assert len(cu2.mvp_candidates) == 1
+        assert cu2.mvp_candidates[0].mvp_idx == 0
+        assert cu2.mvp_candidates[0].mv.x_qpel == 4
+        assert cu2.mvp_candidates[0].selected_flag is True
+
+    def test_source_is_encoder(self):
+        mc = MvpCandidate(ref_list=1)
+        assert mc.source == DataSource.ENCODER_TRACE
 
 
 class TestBackendAbstraction:

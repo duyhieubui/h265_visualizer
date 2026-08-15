@@ -367,6 +367,15 @@ The mode the search actually selected is highlighted in green with
 "SELECTED". Click a row to preview that mode's predicted block (rendered as a
 grayscale image below the table).
 
+**MVP candidates (AMVP)** — the motion-vector-predictor candidates evaluated
+for an inter PU (spec §16 "MVP candidate"):
+
+| Ref list | Ref idx | MVP idx | MV | Template cost | Status |
+|----------|---------|---------|----|---------------|--------|
+
+Each row is one AMVP candidate with its template-matching cost; the chosen
+candidate is highlighted in green with "SELECTED".
+
 When no encoder trace is available, shows:
 "No encoder trace data — requires HM encoder trace"
 

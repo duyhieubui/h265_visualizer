@@ -141,6 +141,120 @@ std::vector<IntraCandidate> intraCandidatesForRegion(Int x, Int y, Int width, In
     return std::vector<IntraCandidate>();
 }
 
+// ---- MVP (AMVP) candidate capture ----
+//
+// xEstimateMvPredAMVP fills 1..2 AMVP candidates and picks the best by
+// template-matching cost. The stash below stores the candidates per region
+// (one list per region+refList), so collectEncCU can attach them to the
+// matching inter CU.
+namespace {
+
+struct MvpRegion {
+    Int x, y, width, height;
+    Int refList;
+    Int refIdx;
+    std::vector<MvpCandidate> candidates;
+};
+
+std::vector<MvpRegion> g_mvpRegions;
+size_t g_mvpCurRegion = 0;
+bool g_mvpCaptureActive = false;
+
+} // namespace
+
+void encBeginMvpSearch(Int x, Int y, Int width, Int height, Int refList, Int refIdx) {
+    if (width <= 0 || height <= 0) {
+        g_mvpCaptureActive = false;
+        return;
+    }
+    // Replace any previous capture for the exact same region + ref list.
+    for (size_t i = 0; i < g_mvpRegions.size(); i++) {
+        const MvpRegion& r = g_mvpRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height &&
+            r.refList == refList) {
+            g_mvpRegions[i].candidates.clear();
+            g_mvpCurRegion = i;
+            g_mvpCaptureActive = true;
+            return;
+        }
+    }
+    MvpRegion r;
+    r.x = x; r.y = y; r.width = width; r.height = height;
+    r.refList = refList; r.refIdx = refIdx;
+    g_mvpRegions.push_back(r);
+    g_mvpCurRegion = g_mvpRegions.size() - 1;
+    g_mvpCaptureActive = true;
+}
+
+void recordMvpCandidate(Int mvpIdx, Int mvX, Int mvY, Int templateCost) {
+    if (!g_mvpCaptureActive || g_mvpCurRegion >= g_mvpRegions.size()) return;
+    MvpRegion& reg = g_mvpRegions[g_mvpCurRegion];
+    MvpCandidate c;
+    c.ref_list = reg.refList;
+    c.ref_idx = reg.refIdx;
+    c.mvp_idx = mvpIdx;
+    c.mv.x_qpel = mvX;
+    c.mv.y_qpel = mvY;
+    c.template_cost = templateCost;
+    reg.candidates.push_back(c);
+}
+
+void updateMvpCandidateCost(Int mvpIdx, Int templateCost) {
+    if (!g_mvpCaptureActive || g_mvpCurRegion >= g_mvpRegions.size()) return;
+    MvpRegion& reg = g_mvpRegions[g_mvpCurRegion];
+    for (size_t i = 0; i < reg.candidates.size(); i++) {
+        if (reg.candidates[i].mvp_idx == mvpIdx) {
+            reg.candidates[i].template_cost = templateCost;
+            return;
+        }
+    }
+}
+
+void encEndMvpSearch(Int selectedIdx) {
+    if (!g_mvpCaptureActive || g_mvpCurRegion >= g_mvpRegions.size()) return;
+    MvpRegion& reg = g_mvpRegions[g_mvpCurRegion];
+    g_mvpCaptureActive = false;
+
+    if (reg.candidates.empty()) return;
+
+    // Mark the selected candidate; ranks follow template cost.
+    bool anySelected = false;
+    for (size_t i = 0; i < reg.candidates.size(); i++) {
+        if (reg.candidates[i].mvp_idx == selectedIdx) {
+            reg.candidates[i].selected_flag = true;
+            anySelected = true;
+            break;
+        }
+    }
+    if (!anySelected && !reg.candidates.empty()) {
+        reg.candidates[0].selected_flag = true;
+    }
+
+    std::vector<MvpCandidate> sorted = reg.candidates;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const MvpCandidate& a, const MvpCandidate& b) {
+        return a.template_cost < b.template_cost;
+    });
+    for (size_t i = 0; i < sorted.size(); i++) {
+        for (size_t j = 0; j < reg.candidates.size(); j++) {
+            if (reg.candidates[j].mvp_idx == sorted[i].mvp_idx) {
+                reg.candidates[j].candidate_rank = (int)i;
+                break;
+            }
+        }
+    }
+}
+
+std::vector<MvpCandidate> mvpCandidatesForRegion(Int x, Int y, Int width, Int height) {
+    std::vector<MvpCandidate> out;
+    for (size_t i = 0; i < g_mvpRegions.size(); i++) {
+        const MvpRegion& r = g_mvpRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height) {
+            out.insert(out.end(), r.candidates.begin(), r.candidates.end());
+        }
+    }
+    return out;
+}
+
 static std::string partSizeToString(PartSize ps) {
     switch (ps) {
         case SIZE_2Nx2N:  return "2Nx2N";
@@ -301,6 +415,8 @@ void encBeginCTU() {
     g_encCandidates.clear();
     g_intraRegions.clear();
     g_intraCaptureActive = false;
+    g_mvpRegions.clear();
+    g_mvpCaptureActive = false;
 }
 
 void encEndCTU() {
@@ -308,6 +424,8 @@ void encEndCTU() {
     g_encCandidates.clear();
     g_intraRegions.clear();
     g_intraCaptureActive = false;
+    g_mvpRegions.clear();
+    g_mvpCaptureActive = false;
 }
 
 void recordEncCandidate(TComDataCU* pcCU, const std::string& candidateType, Double lambda) {
@@ -415,6 +533,11 @@ CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* 
     // Intra search history for this region (spec §17): the full 35-mode
     // first-pass table with per-mode SATD/bits/cost and predicted blocks.
     cu.intra_candidates = intraCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
+
+    // MVP (AMVP) candidate history for this region (spec §16/§21). The capture
+    // is keyed by PU region; 2Nx2N PUs cover the whole CU so the exact-region
+    // lookup matches.
+    cu.mvp_candidates = mvpCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
 
     // Check for children (split)
     Bool bSplit = pCtu->getDepth(uiAbsPartIdx) > uiDepth;

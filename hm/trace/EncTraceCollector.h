@@ -47,6 +47,33 @@ void encEndIntraSearch(Int selectedMode);
 // Look up the intra candidate list recorded for a region (frame coords).
 std::vector<IntraCandidate> intraCandidatesForRegion(Int x, Int y, Int width, Int height);
 
+// ---- MVP (AMVP) candidate capture (spec §16 "MVP candidate", §21 "AMVP") ----
+//
+// TEncSearch::xEstimateMvPredAMVP fills the AMVP candidate list and picks the
+// best by template-matching cost. encBeginMvpSearch starts a region's capture,
+// recordMvpCandidate stores one candidate (MV + template cost), and
+// encEndMvpSearch marks the chosen index and ranks by cost.
+
+// Begin capturing the AMVP candidate list for one PU region and reference list.
+void encBeginMvpSearch(Int x, Int y, Int width, Int height, Int refList, Int refIdx);
+
+// Record one AMVP candidate for the region opened by the most recent
+// encBeginMvpSearch.
+//   mvpIdx        - candidate index within the AMVP list
+//   mvX, mvY      - candidate motion vector (quarter-pel)
+//   templateCost  - template-matching cost (distortion)
+void recordMvpCandidate(Int mvpIdx, Int mvX, Int mvY, Int templateCost);
+
+// Update the template-matching cost of a previously recorded candidate (the
+// AMVP search computes costs incrementally after the list is filled).
+void updateMvpCandidateCost(Int mvpIdx, Int templateCost);
+
+// Finalize the current region's MVP list, marking the chosen candidate.
+void encEndMvpSearch(Int selectedIdx);
+
+// Look up the MVP candidate list recorded for a region (frame coords).
+std::vector<MvpCandidate> mvpCandidatesForRegion(Int x, Int y, Int width, Int height);
+
 } // namespace trace
 
 #endif // ENC_TRACE_COLLECTOR_H

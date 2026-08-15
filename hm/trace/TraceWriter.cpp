@@ -303,8 +303,20 @@ static void encode_intra_candidate(MsgpackBuffer& buf, const IntraCandidate& ic)
     }
 }
 
+// Encode MvpCandidate as a msgpack map
+static void encode_mvp_candidate(MsgpackBuffer& buf, const MvpCandidate& mc) {
+    buf.write_map_header(7);
+    buf.write_str("ref_list");        buf.write_i32(mc.ref_list);
+    buf.write_str("ref_idx");         buf.write_i32(mc.ref_idx);
+    buf.write_str("mvp_idx");         buf.write_i32(mc.mvp_idx);
+    buf.write_str("mv");              encode_mv(buf, mc.mv);
+    buf.write_str("template_cost");   buf.write_i32(mc.template_cost);
+    buf.write_str("candidate_rank");  buf.write_i32(mc.candidate_rank);
+    buf.write_str("selected_flag");   buf.write_bool(mc.selected_flag);
+}
+
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
-    buf.write_map_header(17);
+    buf.write_map_header(18);
     buf.write_str("x");           buf.write_i32(cu.x);
     buf.write_str("y");           buf.write_i32(cu.y);
     buf.write_str("width");       buf.write_i32(cu.width);
@@ -334,6 +346,10 @@ static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
     buf.write_array_header(cu.intra_candidates.size());
     for (size_t i = 0; i < cu.intra_candidates.size(); i++)
         encode_intra_candidate(buf, cu.intra_candidates[i]);
+    buf.write_str("mvp_candidates");
+    buf.write_array_header(cu.mvp_candidates.size());
+    for (size_t i = 0; i < cu.mvp_candidates.size(); i++)
+        encode_mvp_candidate(buf, cu.mvp_candidates[i]);
     buf.write_str("original_y");   encode_array_i16(buf, cu.original_y, {(int)cu.height, (int)cu.width});
     buf.write_str("original_cb");  encode_array_i16(buf, cu.original_cb, {(int)(cu.height>>1), (int)(cu.width>>1)});
     buf.write_str("original_cr");  encode_array_i16(buf, cu.original_cr, {(int)(cu.height>>1), (int)(cu.width>>1)});

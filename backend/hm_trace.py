@@ -53,6 +53,11 @@ Record hierarchy (msgpack dict keys):
     intra_mode, sad, satd, bits, lambda, rd_cost,
     candidate_rank, selected_flag,
     prediction: ndarray (luma predicted block for the mode)
+
+  MvpCandidate (encoder trace, spec §16 "MVP candidate" / §21 AMVP):
+    ref_list, ref_idx, mvp_idx,
+    mv: {x_qpel, y_qpel}, template_cost,
+    candidate_rank, selected_flag
 """
 
 from __future__ import annotations
@@ -93,6 +98,9 @@ def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
         ],
         "intra_candidates": [
             ic.to_trace_dict() for ic in cu.intra_candidates
+        ],
+        "mvp_candidates": [
+            mc.to_trace_dict() for mc in cu.mvp_candidates
         ],
         "original_y": cu.original_y,
         "original_cb": cu.original_cb,
@@ -190,7 +198,7 @@ def picture_to_trace_dict(picture: Picture) -> dict[str, Any]:
 
 
 def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CU:
-    from backend.hm_trace import IntraCandidate, ModeCandidate
+    from backend.hm_trace import IntraCandidate, ModeCandidate, MvpCandidate
     return CU(
         x=d["x"],
         y=d["y"],
@@ -211,6 +219,10 @@ def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
         intra_candidates=[
             IntraCandidate.from_trace_dict(ic)
             for ic in d.get("intra_candidates", [])
+        ],
+        mvp_candidates=[
+            MvpCandidate.from_trace_dict(mc)
+            for mc in d.get("mvp_candidates", [])
         ],
         original_y=d.get("original_y"),
         original_cb=d.get("original_cb"),
@@ -488,4 +500,56 @@ class IntraCandidate:
             candidate_rank=d.get("candidate_rank", 0),
             selected_flag=d.get("selected_flag", False),
             prediction=d.get("prediction"),
+        )
+
+
+@dataclass
+class MvpCandidate:
+    """Encoder trace (spec §16 "MVP candidate", §21 AMVP): one AMVP candidate.
+
+    Records one motion-vector-predictor candidate evaluated in
+    `xEstimateMvPredAMVP`, with the template-matching cost HM used to pick the
+    best. `mv` is the candidate predictor MV (quarter-pel).
+    """
+
+    ref_list: int = -1
+    ref_idx: int = -1
+    mvp_idx: int = -1
+    mv: MotionVector | None = None
+    template_cost: int = 0
+    candidate_rank: int = 0
+    selected_flag: bool = False
+
+    source: DataSource = DataSource.ENCODER_TRACE
+
+    def to_trace_dict(self) -> dict[str, Any]:
+        return {
+            "ref_list": self.ref_list,
+            "ref_idx": self.ref_idx,
+            "mvp_idx": self.mvp_idx,
+            "mv": (
+                {"x_qpel": self.mv.x_qpel, "y_qpel": self.mv.y_qpel}
+                if self.mv
+                else None
+            ),
+            "template_cost": self.template_cost,
+            "candidate_rank": self.candidate_rank,
+            "selected_flag": self.selected_flag,
+        }
+
+    @classmethod
+    def from_trace_dict(cls, d: dict[str, Any]) -> "MvpCandidate":
+        mv = None
+        if d.get("mv"):
+            mv = MotionVector(
+                x_qpel=d["mv"]["x_qpel"], y_qpel=d["mv"]["y_qpel"]
+            )
+        return cls(
+            ref_list=d.get("ref_list", -1),
+            ref_idx=d.get("ref_idx", -1),
+            mvp_idx=d.get("mvp_idx", -1),
+            mv=mv,
+            template_cost=d.get("template_cost", 0),
+            candidate_rank=d.get("candidate_rank", 0),
+            selected_flag=d.get("selected_flag", False),
         )

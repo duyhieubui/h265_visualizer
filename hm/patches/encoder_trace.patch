@@ -21,6 +21,14 @@
 #                                         after the second pass marks the
 #                                         selected mode. Result attached to each
 #                                         leaf CU as intra_candidates.
+#   TEncSearch::xEstimateMvPredAMVP()   — MVP/AMVP candidate capture (§16
+#                                         "MVP candidate", §21 "AMVP"):
+#                                         encBeginMvpSearch() after the AMVP
+#                                         list is filled, recordMvpCandidate()
+#                                         per candidate (MV + template cost),
+#                                         encEndMvpSearch() marks the chosen
+#                                         index. Result attached to each inter
+#                                         CU as mvp_candidates.
 #
 # Each record captures: candidate type, partition mode, intra mode, ref idx,
 # quarter-pel MV, bits, distortion, lambda, RD cost. All records for one CTU

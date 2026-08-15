@@ -896,6 +896,33 @@ class TestRealHMEncoderTracePframes:
                     seen += 1
         assert seen > 0
 
+    def test_pframe_has_mvp_candidates(self):
+        """Inter CUs should carry AMVP candidate lists (spec §16 MVP candidate)."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        with_mvp = [cu for cu in self._iter_cus() if cu.mvp_candidates]
+        assert len(with_mvp) > 0
+        for cu in with_mvp:
+            assert cu.pred_mode == "INTER"
+            assert len(cu.mvp_candidates) >= 1
+            for mc in cu.mvp_candidates:
+                assert mc.mv is not None
+                assert mc.template_cost >= 0
+                assert mc.ref_idx >= 0
+
+    def test_pframe_mvp_single_selected(self):
+        """Exactly one MVP candidate per ref list should be selected."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        checked = 0
+        for cu in self._iter_cus():
+            if not cu.mvp_candidates:
+                continue
+            sel = [mc for mc in cu.mvp_candidates if mc.selected_flag]
+            assert len(sel) == 1, f"CU ({cu.x},{cu.y}) bad MVP selection count"
+            checked += 1
+        assert checked > 0
+
 
 @hm_available
 class TestRealHMReferencePicture:

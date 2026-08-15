@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from backend.hm_trace import IntraCandidate, ModeCandidate
+from backend.hm_trace import IntraCandidate, ModeCandidate, MvpCandidate
 from gui.prediction_view import intra_mode_name
 
 
@@ -124,6 +124,24 @@ class SearchPanel(QWidget):
         self._intra_preview.setMinimumHeight(200)
         intra_layout.addWidget(self._intra_preview)
         layout.addWidget(self._intra_box)
+
+        # ---- MVP / AMVP candidates (spec §16 "MVP candidate") ----
+        self._mvp_box = QGroupBox("MVP candidates (AMVP)")
+        mvp_layout = QVBoxLayout(self._mvp_box)
+        self._mvp_table = QTableWidget()
+        self._mvp_table.setColumnCount(6)
+        self._mvp_table.setHorizontalHeaderLabels([
+            "Ref list",
+            "Ref idx",
+            "MVP idx",
+            "MV",
+            "Template cost",
+            "Status",
+        ])
+        mvp_header = self._mvp_table.horizontalHeader()
+        mvp_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        mvp_layout.addWidget(self._mvp_table)
+        layout.addWidget(self._mvp_box)
 
     # ------------------------------------------------------------------
     # RDO candidates table (spec §16)
@@ -226,6 +244,43 @@ class SearchPanel(QWidget):
         self._intra_preview.setStyleSheet("")
 
     # ------------------------------------------------------------------
+    # MVP / AMVP candidates table (spec §16 "MVP candidate")
+    # ------------------------------------------------------------------
+    def show_mvp_candidates(
+        self, candidates: list[MvpCandidate] | None
+    ) -> None:
+        candidates = list(candidates or [])
+        self._mvp_table.setRowCount(len(candidates))
+
+        for row, mc in enumerate(candidates):
+            ref_name = {0: "L0", 1: "L1"}.get(mc.ref_list, str(mc.ref_list))
+            self._set_cell(self._mvp_table, row, 0, ref_name)
+            self._set_cell(self._mvp_table, row, 1, str(mc.ref_idx))
+            self._set_cell(self._mvp_table, row, 2, str(mc.mvp_idx))
+            if mc.mv is not None:
+                self._set_cell(
+                    self._mvp_table, row, 3,
+                    f"({mc.mv.x_qpel}, {mc.mv.y_qpel})",
+                )
+            else:
+                self._set_cell(self._mvp_table, row, 3, "-")
+            self._set_cell(self._mvp_table, row, 4, str(mc.template_cost))
+
+            status = "SELECTED" if mc.selected_flag else ""
+            item = QTableWidgetItem(status)
+            if mc.selected_flag:
+                item.setForeground(Qt.GlobalColor.green)
+                item.setFont(QFont("", weight=QFont.Weight.Bold))
+            self._mvp_table.setItem(row, 5, item)
+
+        if candidates:
+            self._mvp_box.setTitle(
+                f"MVP candidates (AMVP) ({len(candidates)} candidates)"
+            )
+        else:
+            self._mvp_box.setTitle("MVP candidates (AMVP)")
+
+    # ------------------------------------------------------------------
     def show_empty(self) -> None:
         self._status_label.setText(
             "No encoder trace data — requires HM encoder trace"
@@ -236,6 +291,8 @@ class SearchPanel(QWidget):
         self._intra_preview.setText("Select an intra mode to preview its prediction")
         self._intra_preview.setStyleSheet("color: #aaa; font-style: italic;")
         self._intra_box.setTitle("Intra search")
+        self._mvp_table.setRowCount(0)
+        self._mvp_box.setTitle("MVP candidates (AMVP)")
 
     def _set_cell(self, table: QTableWidget, row: int, col: int, text: str) -> None:
         item = QTableWidgetItem(text)
