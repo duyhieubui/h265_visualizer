@@ -166,6 +166,22 @@ struct MotionCandidate {
     }
 };
 
+// RDOQ decision record (encoder trace): one row per TU+component that went
+// through quantization (spec §21 "RDOQ"). Captured in TComTrQuant::xQuant.
+// rdoq_applied tells whether rate-distortion-optimized quantization was used
+// for this block; nnz is the resulting non-zero coefficient count and abs_sum
+// the sum of absolute levels.
+struct RdoqData {
+    int x, y, width, height;   // luma TU region (frame coords)
+    int component;             // 0 = luma, 1 = Cb, 2 = Cr
+    bool rdoq_applied;
+    int nnz;
+    int abs_sum;
+
+    RdoqData() : x(0), y(0), width(0), height(0), component(-1),
+        rdoq_applied(false), nnz(0), abs_sum(0) {}
+};
+
 struct CUData {
     int x, y, width, height;
     int depth;
@@ -180,6 +196,7 @@ struct CUData {
     std::vector<IntraCandidate> intra_candidates;
     std::vector<MvpCandidate> mvp_candidates;
     std::vector<MotionCandidate> motion_candidates;
+    std::vector<RdoqData> rdoq_data;
     // Original samples (encoder trace)
     std::vector<int16_t> original_y;
     std::vector<int16_t> original_cb;

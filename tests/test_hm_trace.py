@@ -12,6 +12,7 @@ from backend.hm_trace import (
     ModeCandidate,
     MotionCandidate,
     MvpCandidate,
+    RdoqData,
     assemble_reconstruction_planes,
     ctu_to_trace_dict,
     cu_to_trace_dict,
@@ -488,6 +489,45 @@ class TestMotionCandidate:
     def test_source_is_encoder(self):
         mc = MotionCandidate(ref_list=1)
         assert mc.source == DataSource.ENCODER_TRACE
+
+
+class TestRdoqData:
+    def test_roundtrip(self):
+        rd = RdoqData(
+            x=0, y=0, width=32, height=32, component=0,
+            rdoq_applied=True, nnz=5, abs_sum=1234,
+        )
+        d = rd.to_trace_dict()
+        assert d["x"] == 0
+        assert d["component"] == 0
+        assert d["rdoq_applied"] is True
+        assert d["nnz"] == 5
+        assert d["abs_sum"] == 1234
+
+        rd2 = RdoqData.from_trace_dict(d)
+        assert rd2.x == 0
+        assert rd2.component == 0
+        assert rd2.rdoq_applied is True
+        assert rd2.nnz == 5
+        assert rd2.abs_sum == 1234
+
+    def test_cu_with_rdoq_roundtrip(self):
+        cu = CU(x=32, y=0, width=32, height=32, depth=1, pred_mode="INTRA")
+        cu.rdoq_data.append(
+            RdoqData(x=32, y=0, width=32, height=32, component=0,
+                     rdoq_applied=True, nnz=82, abs_sum=40123)
+        )
+        d = cu_to_trace_dict(cu)
+        assert len(d["rdoq_data"]) == 1
+
+        cu2 = trace_dict_to_cu(d)
+        assert len(cu2.rdoq_data) == 1
+        assert cu2.rdoq_data[0].nnz == 82
+        assert cu2.rdoq_data[0].rdoq_applied is True
+
+    def test_source_is_encoder(self):
+        rd = RdoqData(component=1)
+        assert rd.source == DataSource.ENCODER_TRACE
 
 
 class TestBackendAbstraction:

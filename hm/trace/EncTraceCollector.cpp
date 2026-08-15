@@ -5,6 +5,7 @@
 
 #include "TraceWriter.h"
 #include "EncTraceCollector.h"
+#include "TracePrediction.h"
 #include "TComDataCU.h"
 #include "TComSlice.h"
 #include "TComPic.h"
@@ -364,6 +365,10 @@ std::vector<MotionCandidate> motionCandidatesForRegion(Int x, Int y, Int width, 
     return out;
 }
 
+// ---- RDOQ decision capture ----
+// Implemented in TraceCollector.cpp (shared with the decoder build); the
+// encoder clears the stash per CTU and reads it back for each CU here.
+
 static std::string partSizeToString(PartSize ps) {
     switch (ps) {
         case SIZE_2Nx2N:  return "2Nx2N";
@@ -528,6 +533,7 @@ void encBeginCTU() {
     g_mvpCaptureActive = false;
     g_motionRegions.clear();
     g_motionCaptureActive = false;
+    trace::clearRdoqData();
 }
 
 void encEndCTU() {
@@ -539,6 +545,7 @@ void encEndCTU() {
     g_mvpCaptureActive = false;
     g_motionRegions.clear();
     g_motionCaptureActive = false;
+    trace::clearRdoqData();
 }
 
 void recordEncCandidate(TComDataCU* pcCU, const std::string& candidateType, Double lambda) {
@@ -654,6 +661,9 @@ CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* 
 
     // Motion search history for this region (spec §21). Same region keying.
     cu.motion_candidates = motionCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
+
+    // RDOQ decisions for this region (spec §21). Same region keying.
+    cu.rdoq_data = rdoqDataForRegion(cu.x, cu.y, cu.width, cu.height);
 
     // Check for children (split)
     Bool bSplit = pCtu->getDepth(uiAbsPartIdx) > uiDepth;

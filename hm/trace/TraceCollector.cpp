@@ -673,4 +673,61 @@ PictureData collectPicture(TComPic* pcPic) {
     return pic;
 }
 
+// ---- RDOQ decision stash (encoder trace, spec §21) ----
+//
+// recordRdoqData is called from TComTrQuant::xQuant (TLibCommon), which both the
+// decoder and encoder link. The stash lives here so the symbol resolves in both
+// executables. The encoder collector clears it per CTU and reads it back via
+// rdoqDataForRegion.
+namespace {
+
+struct RdoqEntry {
+    Int x, y, width, height;
+    Int component;
+    RdoqData data;
+};
+
+std::vector<RdoqEntry> g_rdoqEntries;
+
+} // namespace
+
+void recordRdoqData(Int x, Int y, Int width, Int height, Int component,
+                    Bool rdoqApplied, Int nnz, Int absSum) {
+    if (width <= 0 || height <= 0) return;
+    for (size_t i = 0; i < g_rdoqEntries.size(); i++) {
+        RdoqEntry& e = g_rdoqEntries[i];
+        if (e.x == x && e.y == y && e.width == width && e.height == height &&
+            e.component == component) {
+            e.data.rdoq_applied = rdoqApplied;
+            e.data.nnz = nnz;
+            e.data.abs_sum = absSum;
+            return;
+        }
+    }
+    RdoqEntry e;
+    e.x = x; e.y = y; e.width = width; e.height = height;
+    e.component = component;
+    e.data.x = x; e.data.y = y; e.data.width = width; e.data.height = height;
+    e.data.component = component;
+    e.data.rdoq_applied = rdoqApplied;
+    e.data.nnz = nnz;
+    e.data.abs_sum = absSum;
+    g_rdoqEntries.push_back(e);
+}
+
+std::vector<RdoqData> rdoqDataForRegion(Int x, Int y, Int width, Int height) {
+    std::vector<RdoqData> out;
+    for (size_t i = 0; i < g_rdoqEntries.size(); i++) {
+        const RdoqEntry& e = g_rdoqEntries[i];
+        if (e.x == x && e.y == y && e.width == width && e.height == height) {
+            out.push_back(e.data);
+        }
+    }
+    return out;
+}
+
+void clearRdoqData() {
+    g_rdoqEntries.clear();
+}
+
 } // namespace trace

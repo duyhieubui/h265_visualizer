@@ -821,6 +821,28 @@ class TestRealHMEncoderTrace:
                 f"CU ({cu.x},{cu.y}) missing modes: {set(range(35)) - modes}"
             )
 
+    def test_enc_trace_has_rdoq_data(self):
+        """Intra CUs that quantize coefficients should carry RDOQ records."""
+        with_rdoq = [cu for cu in self._iter_enc_cus(0) if cu.rdoq_data]
+        assert len(with_rdoq) > 0
+        for cu in with_rdoq:
+            assert len(cu.rdoq_data) >= 1
+            for rd in cu.rdoq_data:
+                assert rd.rdoq_applied is True
+                assert rd.nnz >= 0
+                assert rd.abs_sum >= 0
+                assert rd.component in (0, 1, 2)
+                # region must match the CU it is attached to
+                assert (rd.x, rd.y, rd.width, rd.height) == (
+                    cu.x, cu.y, cu.width, cu.height
+                )
+
+    def test_enc_trace_rdoq_nnz_consistent(self):
+        """Non-zero coefficient count should be 0 iff abs_sum is 0."""
+        for cu in self._iter_enc_cus(0):
+            for rd in cu.rdoq_data:
+                assert (rd.nnz == 0) == (rd.abs_sum == 0)
+
 
 @hm_available
 class TestRealHMEncoderTracePframes:

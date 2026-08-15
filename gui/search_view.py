@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MvpCandidate
+from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MvpCandidate, RdoqData
 from gui.prediction_view import intra_mode_name
 
 
@@ -160,6 +160,24 @@ class SearchPanel(QWidget):
         motion_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         motion_layout.addWidget(self._motion_table)
         layout.addWidget(self._motion_box)
+
+        # ---- RDOQ decisions (spec §21) ----
+        self._rdoq_box = QGroupBox("RDOQ decisions")
+        rdoq_layout = QVBoxLayout(self._rdoq_box)
+        self._rdoq_table = QTableWidget()
+        self._rdoq_table.setColumnCount(6)
+        self._rdoq_table.setHorizontalHeaderLabels([
+            "Component",
+            "Size",
+            "RDOQ applied",
+            "Non-zero coeffs",
+            "Abs level sum",
+            "Region",
+        ])
+        rdoq_header = self._rdoq_table.horizontalHeader()
+        rdoq_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        rdoq_layout.addWidget(self._rdoq_table)
+        layout.addWidget(self._rdoq_box)
 
     # ------------------------------------------------------------------
     # RDO candidates table (spec §16)
@@ -337,6 +355,41 @@ class SearchPanel(QWidget):
             self._motion_box.setTitle("Motion search")
 
     # ------------------------------------------------------------------
+    # RDOQ decisions table (spec §21)
+    # ------------------------------------------------------------------
+    def show_rdoq(self, entries: list[RdoqData] | None) -> None:
+        entries = list(entries or [])
+        self._rdoq_table.setRowCount(len(entries))
+
+        comp_names = {0: "Y", 1: "Cb", 2: "Cr"}
+        for row, rd in enumerate(entries):
+            self._set_cell(
+                self._rdoq_table, row, 0,
+                comp_names.get(rd.component, str(rd.component)),
+            )
+            self._set_cell(
+                self._rdoq_table, row, 1,
+                f"{rd.width}x{rd.height}",
+            )
+            self._set_cell(
+                self._rdoq_table, row, 2,
+                "Yes" if rd.rdoq_applied else "No",
+            )
+            self._set_cell(self._rdoq_table, row, 3, str(rd.nnz))
+            self._set_cell(self._rdoq_table, row, 4, str(rd.abs_sum))
+            self._set_cell(
+                self._rdoq_table, row, 5,
+                f"({rd.x}, {rd.y})",
+            )
+
+        if entries:
+            self._rdoq_box.setTitle(
+                f"RDOQ decisions ({len(entries)} blocks)"
+            )
+        else:
+            self._rdoq_box.setTitle("RDOQ decisions")
+
+    # ------------------------------------------------------------------
     def show_empty(self) -> None:
         self._status_label.setText(
             "No encoder trace data — requires HM encoder trace"
@@ -351,6 +404,8 @@ class SearchPanel(QWidget):
         self._mvp_box.setTitle("MVP candidates (AMVP)")
         self._motion_table.setRowCount(0)
         self._motion_box.setTitle("Motion search")
+        self._rdoq_table.setRowCount(0)
+        self._rdoq_box.setTitle("RDOQ decisions")
 
     def _set_cell(self, table: QTableWidget, row: int, col: int, text: str) -> None:
         item = QTableWidgetItem(text)

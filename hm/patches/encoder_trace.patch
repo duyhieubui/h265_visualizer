@@ -38,6 +38,13 @@
 #                                         the final fractional MV. Result
 #                                         attached to each inter CU as
 #                                         motion_candidates.
+#   TComTrQuant::xQuant()               — RDOQ decision capture (§21 "RDOQ"):
+#                                         recordRdoqData() after quantization of
+#                                         each TU+component stores whether RDOQ
+#                                         was applied, the non-zero coefficient
+#                                         count, and the absolute-level sum.
+#                                         Result attached to each CU as
+#                                         rdoq_data (keyed by luma region).
 #
 # Each record captures: candidate type, partition mode, intra mode, ref idx,
 # quarter-pel MV, bits, distortion, lambda, RD cost. All records for one CTU
@@ -50,9 +57,6 @@
 #   TEncCu::xCompressCU()  — collectEncCTU(rpcBestCU) at uiDepth==0 (best-mode
 #                            snapshot + original samples via getPicYuvOrg)
 #   TEncTop::encode()      — picture-level collection (collectEncPicture)
-#
-# Planned (not yet implemented):
-#   TComTrQuant::transformNxN / rateDistOptQuant — RDOQ decisions
 #
 # Apply:
 #   cd third_party/HM

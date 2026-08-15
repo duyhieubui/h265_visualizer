@@ -460,12 +460,14 @@ class MainWindow(QMainWindow):
             self.reconstruction_panel.show_block(bx, by, bw, bh)
 
     def _show_search_for_cu(self, cu: CU) -> None:
-        """Show the RDO candidate, intra-search, MVP, and motion tables."""
-        if cu.mode_candidates or cu.intra_candidates or cu.mvp_candidates or cu.motion_candidates:
+        """Show all encoder search tables for a CU."""
+        if (cu.mode_candidates or cu.intra_candidates or cu.mvp_candidates
+                or cu.motion_candidates or cu.rdoq_data):
             self.search_panel.show_candidates(cu.mode_candidates)
             self.search_panel.show_intra_candidates(cu.intra_candidates)
             self.search_panel.show_mvp_candidates(cu.mvp_candidates)
             self.search_panel.show_motion_candidates(cu.motion_candidates)
+            self.search_panel.show_rdoq(cu.rdoq_data)
         else:
             self.search_panel.show_empty()
 

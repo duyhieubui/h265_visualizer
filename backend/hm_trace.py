@@ -63,6 +63,9 @@ Record hierarchy (msgpack dict keys):
     ref_list, ref_idx, mv: {x_qpel, y_qpel}, cost,
     stage (0=integer, 1=fractional/final),
     candidate_rank, selected_flag
+
+  RdoqData (encoder trace, spec §21 RDOQ):
+    x, y, width, height, component, rdoq_applied, nnz, abs_sum
 """
 
 from __future__ import annotations
@@ -109,6 +112,9 @@ def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
         ],
         "motion_candidates": [
             mc.to_trace_dict() for mc in cu.motion_candidates
+        ],
+        "rdoq_data": [
+            rd.to_trace_dict() for rd in cu.rdoq_data
         ],
         "original_y": cu.original_y,
         "original_cb": cu.original_cb,
@@ -206,7 +212,13 @@ def picture_to_trace_dict(picture: Picture) -> dict[str, Any]:
 
 
 def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CU:
-    from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MvpCandidate
+    from backend.hm_trace import (
+        IntraCandidate,
+        ModeCandidate,
+        MotionCandidate,
+        MvpCandidate,
+        RdoqData,
+    )
     return CU(
         x=d["x"],
         y=d["y"],
@@ -235,6 +247,10 @@ def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
         motion_candidates=[
             MotionCandidate.from_trace_dict(mc)
             for mc in d.get("motion_candidates", [])
+        ],
+        rdoq_data=[
+            RdoqData.from_trace_dict(rd)
+            for rd in d.get("rdoq_data", [])
         ],
         original_y=d.get("original_y"),
         original_cb=d.get("original_cb"),
@@ -616,4 +632,50 @@ class MotionCandidate:
             stage=d.get("stage", 0),
             candidate_rank=d.get("candidate_rank", 0),
             selected_flag=d.get("selected_flag", False),
+        )
+
+
+@dataclass
+class RdoqData:
+    """Encoder trace (spec §21 RDOQ): quantization decision for one TU+component.
+
+    `rdoq_applied` tells whether rate-distortion-optimized quantization was
+    used; `nnz` is the resulting non-zero coefficient count and `abs_sum` the
+    sum of absolute levels. The region is in luma frame coords.
+    """
+
+    x: int = 0
+    y: int = 0
+    width: int = 0
+    height: int = 0
+    component: int = -1
+    rdoq_applied: bool = False
+    nnz: int = 0
+    abs_sum: int = 0
+
+    source: DataSource = DataSource.ENCODER_TRACE
+
+    def to_trace_dict(self) -> dict[str, Any]:
+        return {
+            "x": self.x,
+            "y": self.y,
+            "width": self.width,
+            "height": self.height,
+            "component": self.component,
+            "rdoq_applied": self.rdoq_applied,
+            "nnz": self.nnz,
+            "abs_sum": self.abs_sum,
+        }
+
+    @classmethod
+    def from_trace_dict(cls, d: dict[str, Any]) -> "RdoqData":
+        return cls(
+            x=d.get("x", 0),
+            y=d.get("y", 0),
+            width=d.get("width", 0),
+            height=d.get("height", 0),
+            component=d.get("component", -1),
+            rdoq_applied=d.get("rdoq_applied", False),
+            nnz=d.get("nnz", 0),
+            abs_sum=d.get("abs_sum", 0),
         )

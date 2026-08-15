@@ -4,7 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MotionVector, MvpCandidate
+from backend.hm_trace import (
+    IntraCandidate,
+    ModeCandidate,
+    MotionCandidate,
+    MotionVector,
+    MvpCandidate,
+    RdoqData,
+)
 from gui.search_view import SearchPanel
 
 
@@ -269,4 +276,38 @@ class TestMotionPanel:
         panel.show_empty()
 
         assert panel._motion_table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
+
+
+def _rdoq_entries() -> list[RdoqData]:
+    return [
+        RdoqData(x=0, y=0, width=32, height=32, component=0,
+                 rdoq_applied=True, nnz=5, abs_sum=1234),
+        RdoqData(x=0, y=0, width=32, height=32, component=1,
+                 rdoq_applied=True, nnz=0, abs_sum=0),
+    ]
+
+
+class TestRdoqPanel:
+    def test_show_rdoq_renders_rows(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_rdoq(_rdoq_entries())
+
+        assert panel._rdoq_table.rowCount() == 2
+        assert panel._rdoq_table.item(0, 0).text() == "Y"
+        assert panel._rdoq_table.item(0, 1).text() == "32x32"
+        assert panel._rdoq_table.item(0, 2).text() == "Yes"
+        assert panel._rdoq_table.item(0, 3).text() == "5"
+        assert panel._rdoq_table.item(0, 4).text() == "1234"
+        assert panel._rdoq_table.item(1, 0).text() == "Cb"
+        assert "2 blocks" in panel._rdoq_box.title()
+
+    def test_show_empty_resets_rdoq(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_rdoq(_rdoq_entries())
+        panel.show_empty()
+
+        assert panel._rdoq_table.rowCount() == 0
         assert "No encoder trace data" in panel._status_label.text()

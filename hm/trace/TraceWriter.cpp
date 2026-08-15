@@ -327,8 +327,21 @@ static void encode_motion_candidate(MsgpackBuffer& buf, const MotionCandidate& m
     buf.write_str("selected_flag");   buf.write_bool(mc.selected_flag);
 }
 
+// Encode RdoqData as a msgpack map
+static void encode_rdoq_data(MsgpackBuffer& buf, const RdoqData& r) {
+    buf.write_map_header(8);
+    buf.write_str("x");            buf.write_i32(r.x);
+    buf.write_str("y");            buf.write_i32(r.y);
+    buf.write_str("width");        buf.write_i32(r.width);
+    buf.write_str("height");       buf.write_i32(r.height);
+    buf.write_str("component");    buf.write_i32(r.component);
+    buf.write_str("rdoq_applied"); buf.write_bool(r.rdoq_applied);
+    buf.write_str("nnz");          buf.write_i32(r.nnz);
+    buf.write_str("abs_sum");      buf.write_i32(r.abs_sum);
+}
+
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
-    buf.write_map_header(19);
+    buf.write_map_header(20);
     buf.write_str("x");           buf.write_i32(cu.x);
     buf.write_str("y");           buf.write_i32(cu.y);
     buf.write_str("width");       buf.write_i32(cu.width);
@@ -366,6 +379,10 @@ static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
     buf.write_array_header(cu.motion_candidates.size());
     for (size_t i = 0; i < cu.motion_candidates.size(); i++)
         encode_motion_candidate(buf, cu.motion_candidates[i]);
+    buf.write_str("rdoq_data");
+    buf.write_array_header(cu.rdoq_data.size());
+    for (size_t i = 0; i < cu.rdoq_data.size(); i++)
+        encode_rdoq_data(buf, cu.rdoq_data[i]);
     buf.write_str("original_y");   encode_array_i16(buf, cu.original_y, {(int)cu.height, (int)cu.width});
     buf.write_str("original_cb");  encode_array_i16(buf, cu.original_cb, {(int)(cu.height>>1), (int)(cu.width>>1)});
     buf.write_str("original_cr");  encode_array_i16(buf, cu.original_cr, {(int)(cu.height>>1), (int)(cu.width>>1)});

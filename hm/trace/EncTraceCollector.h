@@ -95,6 +95,11 @@ void encEndMotionSearch(Int mvX, Int mvY, Int cost);
 // Look up the motion search trajectory recorded for a region (frame coords).
 std::vector<MotionCandidate> motionCandidatesForRegion(Int x, Int y, Int width, Int height);
 
+// RDOQ decision capture (spec §21 "RDOQ") lives in TracePrediction.h +
+// TraceCollector.cpp so it links in both decoder and encoder builds. The
+// encoder collector calls trace::clearRdoqData() per CTU and attaches
+// trace::rdoqDataForRegion(...) to each CU as cu.rdoq_data.
+
 } // namespace trace
 
 #endif // ENC_TRACE_COLLECTOR_H

@@ -387,6 +387,15 @@ Each row is a best-so-far search point: the integer TZ search's improving MVs
 "Final"), which is highlighted in green with "SELECTED". The cost column shows
 the search metric (SAD + MV bits).
 
+**RDOQ decisions** — quantization decisions per TU+component (spec §21):
+
+| Component | Size | RDOQ applied | Non-zero coeffs | Abs level sum | Region |
+|-----------|------|--------------|-----------------|---------------|--------|
+
+Each row is one quantized block: whether rate-distortion-optimized
+quantization was used, how many coefficients survived, and the sum of their
+absolute levels. Present only for blocks that actually produced coefficients.
+
 When no encoder trace is available, shows:
 "No encoder trace data — requires HM encoder trace"
 

@@ -18,6 +18,7 @@
 #ifndef TRACE_PREDICTION_H
 #define TRACE_PREDICTION_H
 
+#include "TraceWriter.h"
 #include "TypeDef.h"
 
 #include <vector>
@@ -70,6 +71,24 @@ void captureTU(Int x, Int y, Int width, Int height,
 bool getTUData(Int x, Int y, Int width, Int height,
                ComponentID compID, std::vector<int32_t>& coeffOut,
                std::vector<int16_t>& residualOut);
+
+// ---- RDOQ decision capture (encoder, spec §21) ----
+//
+// TComTrQuant::xQuant quantizes each TU+component, applying RDOQ when enabled.
+// recordRdoqData stores one record per quantized block (keyed by luma frame
+// coords + component) so the encoder trace can show whether RDOQ was used and
+// how many coefficients survived.
+
+// Record an RDOQ decision. Replaces any previous entry for the same region+
+// component (last quantization of a region wins).
+void recordRdoqData(Int x, Int y, Int width, Int height, Int component,
+                    Bool rdoqApplied, Int nnz, Int absSum);
+
+// Look up the RDOQ records captured for a luma region (frame coords).
+std::vector<RdoqData> rdoqDataForRegion(Int x, Int y, Int width, Int height);
+
+// Clear the RDOQ record stash (called per CTU by the encoder collector).
+void clearRdoqData();
 
 } // namespace trace
 
