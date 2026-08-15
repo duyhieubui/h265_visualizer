@@ -29,6 +29,15 @@
 #                                         encEndMvpSearch() marks the chosen
 #                                         index. Result attached to each inter
 #                                         CU as mvp_candidates.
+#   TEncSearch::xMotionEstimation()     — motion-search history (§21 "integer/
+#                                         fractional motion search"):
+#                                         encBeginMotionSearch() before the
+#                                         search, recordMotionBest() per
+#                                         best-so-far improvement of the integer
+#                                         TZ search, encEndMotionSearch() with
+#                                         the final fractional MV. Result
+#                                         attached to each inter CU as
+#                                         motion_candidates.
 #
 # Each record captures: candidate type, partition mode, intra mode, ref idx,
 # quarter-pel MV, bits, distortion, lambda, RD cost. All records for one CTU
@@ -43,7 +52,6 @@
 #   TEncTop::encode()      — picture-level collection (collectEncPicture)
 #
 # Planned (not yet implemented):
-#   TEncSearch::xMotionEstimation()  — per-position motion-search history
 #   TComTrQuant::transformNxN / rateDistOptQuant — RDOQ decisions
 #
 # Apply:

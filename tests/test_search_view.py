@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from backend.hm_trace import IntraCandidate, ModeCandidate, MotionVector, MvpCandidate
+from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MotionVector, MvpCandidate
 from gui.search_view import SearchPanel
 
 
@@ -217,4 +217,56 @@ class TestMvpPanel:
         panel.show_empty()
 
         assert panel._mvp_table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
+
+
+def _motion_candidates() -> list[MotionCandidate]:
+    return [
+        MotionCandidate(
+            ref_list=0, ref_idx=0,
+            mv=MotionVector(x_qpel=0, y_qpel=0),
+            cost=164826, stage=0,
+        ),
+        MotionCandidate(
+            ref_list=0, ref_idx=0,
+            mv=MotionVector(x_qpel=64, y_qpel=64),
+            cost=153894, stage=0,
+        ),
+        MotionCandidate(
+            ref_list=0, ref_idx=0,
+            mv=MotionVector(x_qpel=246, y_qpel=242),
+            cost=39281, stage=1, candidate_rank=0, selected_flag=True,
+        ),
+    ]
+
+
+class TestMotionPanel:
+    def test_show_motion_renders_rows(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_motion_candidates(_motion_candidates())
+
+        assert panel._motion_table.rowCount() == 3
+        assert panel._motion_table.item(0, 0).text() == "L0"
+        assert panel._motion_table.item(0, 2).text() == "(0, 0)"
+        assert panel._motion_table.item(0, 3).text() == "164826"
+        assert panel._motion_table.item(0, 4).text() == "Integer"
+        assert panel._motion_table.item(2, 4).text() == "Final"
+
+    def test_selected_motion_flagged(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_motion_candidates(_motion_candidates())
+
+        assert panel._motion_table.item(2, 5).text() == "SELECTED"
+        assert panel._motion_table.item(0, 5).text() == ""
+        assert "3 points" in panel._motion_box.title()
+
+    def test_show_empty_resets_motion(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_motion_candidates(_motion_candidates())
+        panel.show_empty()
+
+        assert panel._motion_table.rowCount() == 0
         assert "No encoder trace data" in panel._status_label.text()

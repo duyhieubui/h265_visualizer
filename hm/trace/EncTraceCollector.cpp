@@ -255,6 +255,115 @@ std::vector<MvpCandidate> mvpCandidatesForRegion(Int x, Int y, Int width, Int he
     return out;
 }
 
+// ---- Motion search history capture ----
+//
+// xMotionEstimation searches per PU+ref list: integer TZ search then fractional
+// refinement. The stash holds the best-so-far trajectory (each improvement of
+// the integer search) plus the final fractional MV.
+namespace {
+
+struct MotionRegion {
+    Int x, y, width, height;
+    Int refList;
+    Int refIdx;
+    std::vector<MotionCandidate> candidates;
+    bool hasIntegerPoints;
+};
+
+std::vector<MotionRegion> g_motionRegions;
+size_t g_motionCurRegion = 0;
+bool g_motionCaptureActive = false;
+
+} // namespace
+
+void encBeginMotionSearch(Int x, Int y, Int width, Int height, Int refList, Int refIdx) {
+    if (width <= 0 || height <= 0) {
+        g_motionCaptureActive = false;
+        return;
+    }
+    for (size_t i = 0; i < g_motionRegions.size(); i++) {
+        const MotionRegion& r = g_motionRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height &&
+            r.refList == refList) {
+            g_motionRegions[i].candidates.clear();
+            g_motionRegions[i].hasIntegerPoints = false;
+            g_motionCurRegion = i;
+            g_motionCaptureActive = true;
+            return;
+        }
+    }
+    MotionRegion r;
+    r.x = x; r.y = y; r.width = width; r.height = height;
+    r.refList = refList; r.refIdx = refIdx;
+    r.hasIntegerPoints = false;
+    g_motionRegions.push_back(r);
+    g_motionCurRegion = g_motionRegions.size() - 1;
+    g_motionCaptureActive = true;
+}
+
+void recordMotionBest(Int mvX, Int mvY, Int cost) {
+    if (!g_motionCaptureActive || g_motionCurRegion >= g_motionRegions.size()) return;
+    MotionRegion& reg = g_motionRegions[g_motionCurRegion];
+    MotionCandidate c;
+    c.ref_list = reg.refList;
+    c.ref_idx = reg.refIdx;
+    c.mv.x_qpel = mvX;
+    c.mv.y_qpel = mvY;
+    c.cost = cost;
+    c.stage = 0; // integer search
+    reg.candidates.push_back(c);
+    reg.hasIntegerPoints = true;
+}
+
+void encEndMotionSearch(Int mvX, Int mvY, Int cost) {
+    if (!g_motionCaptureActive || g_motionCurRegion >= g_motionRegions.size()) return;
+    MotionRegion& reg = g_motionRegions[g_motionCurRegion];
+    g_motionCaptureActive = false;
+
+    // Append the final fractional MV as the selected point (stage 1).
+    MotionCandidate c;
+    c.ref_list = reg.refList;
+    c.ref_idx = reg.refIdx;
+    c.mv.x_qpel = mvX;
+    c.mv.y_qpel = mvY;
+    c.cost = cost;
+    c.stage = 1;
+    reg.candidates.push_back(c);
+
+    // Rank integer points by cost; mark the final point as selected.
+    for (size_t i = 0; i + 1 < reg.candidates.size(); i++) {
+        reg.candidates[i].selected_flag = false;
+    }
+    if (!reg.candidates.empty()) {
+        reg.candidates.back().selected_flag = true;
+    }
+    std::vector<MotionCandidate> sorted = reg.candidates;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const MotionCandidate& a, const MotionCandidate& b) {
+        return a.cost < b.cost;
+    });
+    for (size_t i = 0; i < sorted.size(); i++) {
+        for (size_t j = 0; j < reg.candidates.size(); j++) {
+            if (reg.candidates[j].mv.x_qpel == sorted[i].mv.x_qpel &&
+                reg.candidates[j].mv.y_qpel == sorted[i].mv.y_qpel &&
+                reg.candidates[j].stage == sorted[i].stage) {
+                reg.candidates[j].candidate_rank = (int)i;
+                break;
+            }
+        }
+    }
+}
+
+std::vector<MotionCandidate> motionCandidatesForRegion(Int x, Int y, Int width, Int height) {
+    std::vector<MotionCandidate> out;
+    for (size_t i = 0; i < g_motionRegions.size(); i++) {
+        const MotionRegion& r = g_motionRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height) {
+            out.insert(out.end(), r.candidates.begin(), r.candidates.end());
+        }
+    }
+    return out;
+}
+
 static std::string partSizeToString(PartSize ps) {
     switch (ps) {
         case SIZE_2Nx2N:  return "2Nx2N";
@@ -417,6 +526,8 @@ void encBeginCTU() {
     g_intraCaptureActive = false;
     g_mvpRegions.clear();
     g_mvpCaptureActive = false;
+    g_motionRegions.clear();
+    g_motionCaptureActive = false;
 }
 
 void encEndCTU() {
@@ -426,6 +537,8 @@ void encEndCTU() {
     g_intraCaptureActive = false;
     g_mvpRegions.clear();
     g_mvpCaptureActive = false;
+    g_motionRegions.clear();
+    g_motionCaptureActive = false;
 }
 
 void recordEncCandidate(TComDataCU* pcCU, const std::string& candidateType, Double lambda) {
@@ -538,6 +651,9 @@ CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* 
     // is keyed by PU region; 2Nx2N PUs cover the whole CU so the exact-region
     // lookup matches.
     cu.mvp_candidates = mvpCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
+
+    // Motion search history for this region (spec §21). Same region keying.
+    cu.motion_candidates = motionCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
 
     // Check for children (split)
     Bool bSplit = pCtu->getDepth(uiAbsPartIdx) > uiDepth;

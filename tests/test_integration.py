@@ -923,6 +923,45 @@ class TestRealHMEncoderTracePframes:
             checked += 1
         assert checked > 0
 
+    def test_pframe_has_motion_search_history(self):
+        """Inter CUs should carry the motion search trajectory (spec §21)."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        with_motion = [cu for cu in self._iter_cus() if cu.motion_candidates]
+        assert len(with_motion) > 0
+        for cu in with_motion:
+            assert cu.pred_mode == "INTER"
+            assert len(cu.motion_candidates) > 1
+            for mc in cu.motion_candidates:
+                assert mc.mv is not None
+                assert mc.cost >= 0
+                assert mc.stage in (0, 1)
+
+    def test_pframe_motion_search_selected_is_final(self):
+        """The selected motion point should be the final fractional MV."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        checked = 0
+        for cu in self._iter_cus():
+            if not cu.motion_candidates:
+                continue
+            sel = [mc for mc in cu.motion_candidates if mc.selected_flag]
+            assert len(sel) == 1, f"CU ({cu.x},{cu.y}) bad motion selection count"
+            assert sel[0].stage == 1
+            checked += 1
+        assert checked > 0
+
+    def test_pframe_motion_search_converges(self):
+        """Integer search costs should monotonically decrease in capture order."""
+        if not FIXTURE_ENC_TRACE_PFRAMES.exists():
+            pytest.skip("P-frame encoder trace fixture not available")
+        for cu in self._iter_cus():
+            ints = [mc for mc in cu.motion_candidates if mc.stage == 0]
+            costs = [mc.cost for mc in ints]
+            assert costs == sorted(costs, reverse=True), (
+                f"CU ({cu.x},{cu.y}) motion search not monotonic"
+            )
+
 
 @hm_available
 class TestRealHMReferencePicture:

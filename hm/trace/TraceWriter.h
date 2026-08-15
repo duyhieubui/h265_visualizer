@@ -145,6 +145,27 @@ struct MvpCandidate {
     }
 };
 
+// Motion-search candidate record (encoder trace): one point in the integer or
+// fractional motion search trajectory (spec §21 "integer/fractional motion
+// search", "motion-search candidates"). Captured in TEncSearch::xMotionEstimation
+// and xTZSearchHelp whenever the best-so-far cost improves, plus the final
+// fractional MV. mv is quarter-pel.
+struct MotionCandidate {
+    int ref_list;          // 0 = L0, 1 = L1
+    int ref_idx;
+    MVData mv;             // quarter-pel
+    int cost;              // search metric (SAD + MV bits for integer points,
+                           // fractional cost for the final point)
+    int stage;             // 0 = integer search, 1 = fractional/final
+    int candidate_rank;
+    bool selected_flag;
+
+    MotionCandidate() : ref_list(-1), ref_idx(-1), cost(0), stage(0),
+        candidate_rank(0), selected_flag(false) {
+        mv.x_qpel = 0; mv.y_qpel = 0;
+    }
+};
+
 struct CUData {
     int x, y, width, height;
     int depth;
@@ -158,6 +179,7 @@ struct CUData {
     std::vector<ModeCandidate> mode_candidates;
     std::vector<IntraCandidate> intra_candidates;
     std::vector<MvpCandidate> mvp_candidates;
+    std::vector<MotionCandidate> motion_candidates;
     // Original samples (encoder trace)
     std::vector<int16_t> original_y;
     std::vector<int16_t> original_cb;

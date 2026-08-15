@@ -376,6 +376,17 @@ for an inter PU (spec §16 "MVP candidate"):
 Each row is one AMVP candidate with its template-matching cost; the chosen
 candidate is highlighted in green with "SELECTED".
 
+**Motion search** — the integer + fractional motion-estimation trajectory for an
+inter PU (spec §21):
+
+| Ref list | Ref idx | MV | Search cost | Stage | Status |
+|----------|---------|----|-------------|-------|--------|
+
+Each row is a best-so-far search point: the integer TZ search's improving MVs
+(Stage "Integer") followed by the final half/quarter-pel refinement (Stage
+"Final"), which is highlighted in green with "SELECTED". The cost column shows
+the search metric (SAD + MV bits).
+
 When no encoder trace is available, shows:
 "No encoder trace data — requires HM encoder trace"
 

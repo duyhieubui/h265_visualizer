@@ -1162,6 +1162,23 @@ Export:
 - motion-search candidates
 - transform candidates
 
+## Implemented
+
+- **Mode decisions / candidate list:** `TEncCu` RDO hooks record every evaluated
+  mode as `ModeCandidate` (§16).
+- **Intra prediction search:** `estIntraPredLumaQT` first-pass SATD loop records
+  all 35 luma modes with predicted blocks (§17).
+- **AMVP:** `xEstimateMvPredAMVP` records the MVP candidate list with template
+  costs (§16 "MVP candidate").
+- **Integer + fractional motion search:** `xMotionEstimation` +
+  `xTZSearchHelp` record the best-so-far search trajectory (`motion_candidates`):
+  each time the integer TZ search improves its best cost, the MV + cost is
+  recorded (stage 0); the final fractional MV is appended as stage 1 and marked
+  selected. The Search tab's "Motion search" table shows the convergence from
+  the median predictor to the chosen MV.
+
+- Not yet instrumented: transform decisions / RDOQ (`TComTrQuant`).
+
 ---
 
 # 22. Trace File Design
@@ -2467,7 +2484,7 @@ This Git requirement applies to all development milestones and to both Python an
 
 # 49. Implementation Status
 
-All 9 milestones are complete. 77+ git commits. 276 tests, all passing.
+All 9 milestones are complete. 78+ git commits. 286 tests, all passing.
 
 ## Milestone Summary
 
@@ -2530,6 +2547,7 @@ All 9 milestones are complete. 77+ git commits. 276 tests, all passing.
 - [x] C++ EncTraceCollector (encoder: original samples from getPicYuvOrg, mode candidates)
 - [x] C++ IntraCandidate (encoder: per-mode intra SATD/bits/cost + predicted block, spec §17)
 - [x] C++ MvpCandidate (encoder: AMVP candidates with template cost + selected index, spec §16/§21)
+- [x] C++ MotionCandidate (encoder: integer/fractional motion-search trajectory with costs, spec §21)
 - [x] Coefficient extraction using block position (x,y) relative to CTU origin for correct buffer offset
 - [x] Python TraceReader (lazy loading, zstd/raw msgpack auto-detection)
 - [x] Python trace schema with full model <-> trace round-trip
@@ -2556,6 +2574,7 @@ All 9 milestones are complete. 77+ git commits. 276 tests, all passing.
 - [x] Search (encoder mode candidates table with RD cost/bits/distortion/SATD/SAD, BEST highlight)
 - [x] Search intra search history (full 35-mode SATD/bits/cost table, SELECTED highlight, per-mode prediction block preview on click, spec §17)
 - [x] Search MVP candidates (AMVP candidate table with MV, template cost, SELECTED highlight, spec §16)
+- [x] Search motion search history (best-so-far integer search trajectory + final fractional MV, SELECTED highlight, spec §21)
 - [x] Statistics (QP/mode/depth distribution tables)
 - [x] Raw (hex dump of NAL unit RBSP payload)
 

@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from backend.hm_trace import IntraCandidate, ModeCandidate, MvpCandidate
+from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MvpCandidate
 from gui.prediction_view import intra_mode_name
 
 
@@ -142,6 +142,24 @@ class SearchPanel(QWidget):
         mvp_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         mvp_layout.addWidget(self._mvp_table)
         layout.addWidget(self._mvp_box)
+
+        # ---- Motion search history (spec §21) ----
+        self._motion_box = QGroupBox("Motion search")
+        motion_layout = QVBoxLayout(self._motion_box)
+        self._motion_table = QTableWidget()
+        self._motion_table.setColumnCount(6)
+        self._motion_table.setHorizontalHeaderLabels([
+            "Ref list",
+            "Ref idx",
+            "MV",
+            "Search cost",
+            "Stage",
+            "Status",
+        ])
+        motion_header = self._motion_table.horizontalHeader()
+        motion_header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        motion_layout.addWidget(self._motion_table)
+        layout.addWidget(self._motion_box)
 
     # ------------------------------------------------------------------
     # RDO candidates table (spec §16)
@@ -281,6 +299,44 @@ class SearchPanel(QWidget):
             self._mvp_box.setTitle("MVP candidates (AMVP)")
 
     # ------------------------------------------------------------------
+    # Motion search history table (spec §21)
+    # ------------------------------------------------------------------
+    def show_motion_candidates(
+        self, candidates: list[MotionCandidate] | None
+    ) -> None:
+        candidates = list(candidates or [])
+        self._motion_table.setRowCount(len(candidates))
+
+        for row, mc in enumerate(candidates):
+            ref_name = {0: "L0", 1: "L1"}.get(mc.ref_list, str(mc.ref_list))
+            self._set_cell(self._motion_table, row, 0, ref_name)
+            self._set_cell(self._motion_table, row, 1, str(mc.ref_idx))
+            if mc.mv is not None:
+                self._set_cell(
+                    self._motion_table, row, 2,
+                    f"({mc.mv.x_qpel}, {mc.mv.y_qpel})",
+                )
+            else:
+                self._set_cell(self._motion_table, row, 2, "-")
+            self._set_cell(self._motion_table, row, 3, str(mc.cost))
+            stage = "Integer" if mc.stage == 0 else "Final"
+            self._set_cell(self._motion_table, row, 4, stage)
+
+            status = "SELECTED" if mc.selected_flag else ""
+            item = QTableWidgetItem(status)
+            if mc.selected_flag:
+                item.setForeground(Qt.GlobalColor.green)
+                item.setFont(QFont("", weight=QFont.Weight.Bold))
+            self._motion_table.setItem(row, 5, item)
+
+        if candidates:
+            self._motion_box.setTitle(
+                f"Motion search ({len(candidates)} points)"
+            )
+        else:
+            self._motion_box.setTitle("Motion search")
+
+    # ------------------------------------------------------------------
     def show_empty(self) -> None:
         self._status_label.setText(
             "No encoder trace data — requires HM encoder trace"
@@ -293,6 +349,8 @@ class SearchPanel(QWidget):
         self._intra_box.setTitle("Intra search")
         self._mvp_table.setRowCount(0)
         self._mvp_box.setTitle("MVP candidates (AMVP)")
+        self._motion_table.setRowCount(0)
+        self._motion_box.setTitle("Motion search")
 
     def _set_cell(self, table: QTableWidget, row: int, col: int, text: str) -> None:
         item = QTableWidgetItem(text)

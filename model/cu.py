@@ -10,7 +10,7 @@ from model.tu import TU
 from model.data_source import DataSource
 
 if TYPE_CHECKING:
-    from backend.hm_trace import IntraCandidate, ModeCandidate, MvpCandidate
+    from backend.hm_trace import IntraCandidate, ModeCandidate, MotionCandidate, MvpCandidate
 
 
 @dataclass
@@ -35,6 +35,7 @@ class CU:
     mode_candidates: list["ModeCandidate"] = field(default_factory=list)
     intra_candidates: list["IntraCandidate"] = field(default_factory=list)
     mvp_candidates: list["MvpCandidate"] = field(default_factory=list)
+    motion_candidates: list["MotionCandidate"] = field(default_factory=list)
 
     original_y: np.ndarray | None = None
     original_cb: np.ndarray | None = None

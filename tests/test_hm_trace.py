@@ -10,6 +10,7 @@ from backend.hm_trace import (
     SCHEMA_VERSION,
     IntraCandidate,
     ModeCandidate,
+    MotionCandidate,
     MvpCandidate,
     assemble_reconstruction_planes,
     ctu_to_trace_dict,
@@ -424,6 +425,68 @@ class TestMvpCandidate:
 
     def test_source_is_encoder(self):
         mc = MvpCandidate(ref_list=1)
+        assert mc.source == DataSource.ENCODER_TRACE
+
+
+class TestMotionCandidate:
+    def test_roundtrip(self):
+        mc = MotionCandidate(
+            ref_list=0,
+            ref_idx=0,
+            mv=MotionVector(x_qpel=246, y_qpel=242),
+            cost=39281,
+            stage=1,
+            candidate_rank=0,
+            selected_flag=True,
+        )
+        d = mc.to_trace_dict()
+        assert d["ref_list"] == 0
+        assert d["mv"] == {"x_qpel": 246, "y_qpel": 242}
+        assert d["cost"] == 39281
+        assert d["stage"] == 1
+
+        mc2 = MotionCandidate.from_trace_dict(d)
+        assert mc2.ref_list == 0
+        assert mc2.mv is not None
+        assert mc2.mv.x_qpel == 246
+        assert mc2.mv.y_qpel == 242
+        assert mc2.cost == 39281
+        assert mc2.stage == 1
+        assert mc2.selected_flag is True
+
+    def test_integer_stage_roundtrip(self):
+        mc = MotionCandidate(
+            ref_list=0, ref_idx=0,
+            mv=MotionVector(x_qpel=64, y_qpel=64),
+            cost=153894, stage=0,
+        )
+        d = mc.to_trace_dict()
+        mc2 = MotionCandidate.from_trace_dict(d)
+        assert mc2.stage == 0
+        assert mc2.cost == 153894
+
+    def test_cu_with_motion_candidates_roundtrip(self):
+        cu = CU(x=0, y=0, width=64, height=64, depth=0, pred_mode="INTER")
+        cu.motion_candidates.append(
+            MotionCandidate(ref_list=0, ref_idx=0,
+                            mv=MotionVector(x_qpel=8, y_qpel=8),
+                            cost=100, stage=0)
+        )
+        cu.motion_candidates.append(
+            MotionCandidate(ref_list=0, ref_idx=0,
+                            mv=MotionVector(x_qpel=10, y_qpel=9),
+                            cost=50, stage=1, selected_flag=True)
+        )
+        d = cu_to_trace_dict(cu)
+        assert len(d["motion_candidates"]) == 2
+
+        cu2 = trace_dict_to_cu(d)
+        assert len(cu2.motion_candidates) == 2
+        assert cu2.motion_candidates[1].stage == 1
+        assert cu2.motion_candidates[1].selected_flag is True
+
+    def test_source_is_encoder(self):
+        mc = MotionCandidate(ref_list=1)
         assert mc.source == DataSource.ENCODER_TRACE
 
 

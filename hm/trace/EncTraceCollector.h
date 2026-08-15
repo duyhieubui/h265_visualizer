@@ -74,6 +74,27 @@ void encEndMvpSearch(Int selectedIdx);
 // Look up the MVP candidate list recorded for a region (frame coords).
 std::vector<MvpCandidate> mvpCandidatesForRegion(Int x, Int y, Int width, Int height);
 
+// ---- Motion search history (spec §21 "integer/fractional motion search") ----
+//
+// TEncSearch::xMotionEstimation runs an integer search (TZ diamond) followed by
+// a fractional (half/quarter-pel) refinement. Every time the best-so-far cost
+// improves during the integer search a MotionCandidate is recorded; the final
+// fractional MV is appended as stage 1. The trajectory shows how the encoder
+// converged from the median predictor to the chosen MV.
+
+// Begin capturing the motion search trajectory for one PU region + ref list.
+void encBeginMotionSearch(Int x, Int y, Int width, Int height, Int refList, Int refIdx);
+
+// Record a best-so-far improvement of the integer search (quarter-pel MV).
+void recordMotionBest(Int mvX, Int mvY, Int cost);
+
+// Finalize with the final fractional MV (quarter-pel). Appends the chosen
+// point and marks it selected.
+void encEndMotionSearch(Int mvX, Int mvY, Int cost);
+
+// Look up the motion search trajectory recorded for a region (frame coords).
+std::vector<MotionCandidate> motionCandidatesForRegion(Int x, Int y, Int width, Int height);
+
 } // namespace trace
 
 #endif // ENC_TRACE_COLLECTOR_H
