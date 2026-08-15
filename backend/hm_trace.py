@@ -48,6 +48,11 @@ Record hierarchy (msgpack dict keys):
     ref_idx, mv: {x_qpel, y_qpel}, mvp_idx,
     bits, distortion, sad, satd, lambda,
     rd_cost, candidate_rank, selected_flag
+
+  IntraCandidate (encoder trace, spec §17):
+    intra_mode, sad, satd, bits, lambda, rd_cost,
+    candidate_rank, selected_flag,
+    prediction: ndarray (luma predicted block for the mode)
 """
 
 from __future__ import annotations
@@ -85,6 +90,9 @@ def cu_to_trace_dict(cu: CU) -> dict[str, Any]:
         "children": [cu_to_trace_dict(child) for child in cu.children],
         "mode_candidates": [
             mc.to_trace_dict() for mc in cu.mode_candidates
+        ],
+        "intra_candidates": [
+            ic.to_trace_dict() for ic in cu.intra_candidates
         ],
         "original_y": cu.original_y,
         "original_cb": cu.original_cb,
@@ -182,7 +190,7 @@ def picture_to_trace_dict(picture: Picture) -> dict[str, Any]:
 
 
 def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_TRACE) -> CU:
-    from backend.hm_trace import ModeCandidate
+    from backend.hm_trace import IntraCandidate, ModeCandidate
     return CU(
         x=d["x"],
         y=d["y"],
@@ -199,6 +207,10 @@ def trace_dict_to_cu(d: dict[str, Any], source: DataSource = DataSource.DECODER_
         mode_candidates=[
             ModeCandidate.from_trace_dict(mc)
             for mc in d.get("mode_candidates", [])
+        ],
+        intra_candidates=[
+            IntraCandidate.from_trace_dict(ic)
+            for ic in d.get("intra_candidates", [])
         ],
         original_y=d.get("original_y"),
         original_cb=d.get("original_cb"),
@@ -427,4 +439,53 @@ class ModeCandidate:
             rd_cost=d.get("rd_cost", 0.0),
             candidate_rank=d.get("candidate_rank", 0),
             selected_flag=d.get("selected_flag", False),
+        )
+
+
+@dataclass
+class IntraCandidate:
+    """Encoder trace (spec §17): one row of the intra search history.
+
+    Records one intra luma mode evaluated in the first-pass SATD estimation.
+    `prediction` holds the predicted luma block HM produced for this mode, so
+    the GUI can render a candidate's prediction when it is selected.
+    """
+
+    intra_mode: int = -1
+    sad: int = 0
+    satd: int = 0
+    bits: int = 0
+    rd_lambda: float = 0.0
+    rd_cost: float = 0.0
+    candidate_rank: int = 0
+    selected_flag: bool = False
+    prediction: np.ndarray | None = None
+
+    source: DataSource = DataSource.ENCODER_TRACE
+
+    def to_trace_dict(self) -> dict[str, Any]:
+        return {
+            "intra_mode": self.intra_mode,
+            "sad": self.sad,
+            "satd": self.satd,
+            "bits": self.bits,
+            "lambda": self.rd_lambda,
+            "rd_cost": self.rd_cost,
+            "candidate_rank": self.candidate_rank,
+            "selected_flag": self.selected_flag,
+            "prediction": self.prediction,
+        }
+
+    @classmethod
+    def from_trace_dict(cls, d: dict[str, Any]) -> "IntraCandidate":
+        return cls(
+            intra_mode=d.get("intra_mode", -1),
+            sad=d.get("sad", 0),
+            satd=d.get("satd", 0),
+            bits=d.get("bits", 0),
+            rd_lambda=d.get("lambda", 0.0),
+            rd_cost=d.get("rd_cost", 0.0),
+            candidate_rank=d.get("candidate_rank", 0),
+            selected_flag=d.get("selected_flag", False),
+            prediction=d.get("prediction"),
         )

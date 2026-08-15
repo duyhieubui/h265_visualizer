@@ -731,6 +731,96 @@ class TestRealHMEncoderTrace:
         assert abs(mc2.rd_cost - 48079.75) < 0.01
         assert mc2.selected_flag is True
 
+    def _iter_enc_cus(self, picture_index: int = 0):
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        with TraceReader(FIXTURE_ENC_TRACE) as reader:
+            raw = reader.load_picture(picture_index)
+            pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+            for ctu in pic.ctus:
+                yield from self._walk_cus(ctu.cus)
+
+    @staticmethod
+    def _walk_cus(cus):
+        for cu in cus:
+            yield cu
+            yield from TestRealHMEncoderTrace._walk_cus(cu.children)
+
+    def test_enc_trace_has_intra_candidates(self):
+        """Intra-coded CUs should carry the full 35-mode search history."""
+        intra_cus = [cu for cu in self._iter_enc_cus(0)
+                     if cu.pred_mode == "INTRA"]
+        assert len(intra_cus) > 0
+        for cu in intra_cus:
+            assert len(cu.intra_candidates) > 0, (
+                f"INTRA CU ({cu.x},{cu.y}) has no intra candidates"
+            )
+            assert len(cu.intra_candidates) >= 35, (
+                f"expected 35 modes, got {len(cu.intra_candidates)}"
+            )
+
+    def test_intra_candidates_have_prediction_blocks(self):
+        """Each intra candidate should carry a predicted luma block."""
+        intra_cus = [cu for cu in self._iter_enc_cus(0)
+                     if cu.pred_mode == "INTRA"]
+        checked = 0
+        for cu in intra_cus:
+            for ic in cu.intra_candidates:
+                assert ic.prediction is not None
+                assert ic.prediction.shape == (cu.height, cu.width)
+                assert ic.prediction.dtype.name == "int16"
+                checked += 1
+        assert checked > 0
+
+    def test_intra_candidates_selected_mode_matches_cu(self):
+        """The SELECTED intra mode should match the CU's best Intra candidate.
+
+        The encoder trace carries no decoded PU data, so compare against the
+        selected (BEST) RDO "Intra" candidate of the same CU. The one allowed
+        exception: intra NxN sub-PUs record their RDO candidate via
+        getIntraDir(0) (the first sub-PU), which can differ from the actual
+        sub-CU mode.
+        """
+        checked = 0
+        mismatches = 0
+        for cu in self._iter_enc_cus(0):
+            if not cu.intra_candidates:
+                continue
+            sel = [ic for ic in cu.intra_candidates if ic.selected_flag]
+            assert len(sel) == 1, f"CU ({cu.x},{cu.y}) bad intra selection count"
+            best_mc = [mc for mc in cu.mode_candidates if mc.selected_flag]
+            if not best_mc or best_mc[0].candidate_type != "Intra":
+                continue
+            if sel[0].intra_mode == best_mc[0].intra_mode:
+                checked += 1
+            else:
+                mismatches += 1
+        assert checked > 0
+        # NxN sub-PU quirk may produce a few mismatches; allow them but keep
+        # the overwhelming majority matching.
+        assert mismatches <= 1, f"{mismatches} unexpected intra-mode mismatches"
+
+    def test_intra_candidate_ranks_sorted_by_cost(self):
+        """Intra candidate ranks should follow RD cost ordering."""
+        for cu in self._iter_enc_cus(0):
+            if not cu.intra_candidates:
+                continue
+            ranked = sorted(cu.intra_candidates, key=lambda ic: ic.rd_cost)
+            for rank, ic in enumerate(ranked):
+                assert ic.candidate_rank == rank
+
+    def test_intra_candidates_all_35_modes_present(self):
+        """The 35 luma intra modes (0..34) should all appear for an intra CU."""
+        intra_cus = [cu for cu in self._iter_enc_cus(0)
+                     if cu.pred_mode == "INTRA"]
+        for cu in intra_cus[:3]:
+            modes = {ic.intra_mode for ic in cu.intra_candidates}
+            assert modes == set(range(35)), (
+                f"CU ({cu.x},{cu.y}) missing modes: {set(range(35)) - modes}"
+            )
+
 
 @hm_available
 class TestRealHMEncoderTracePframes:

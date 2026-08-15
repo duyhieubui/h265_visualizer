@@ -944,7 +944,7 @@ Store fields where available:
 
 ---
 
-# 17. Intra Search Visualization
+# 17. Intra Search Visualization (Implemented)
 
 When HM encoder tracing is enabled, record all or relevant intra prediction candidates.
 
@@ -963,6 +963,25 @@ DC         18204       28         19721
 ```
 
 The user should be able to select a candidate and display its prediction block.
+
+## Implementation
+
+- **Capture (HM):** `TEncSearch::estIntraPredLumaQT` first-pass SATD loop is
+  instrumented. For every one of the 35 luma modes, a record is stashed with
+  the intra mode, SATD (Hadamard, or SAD when the transform is bypassed),
+  estimated mode bits, first-pass RD cost, and the predicted luma block that
+  `predIntraAng` just wrote (`recordIntraMode`). The list is keyed by the
+  absolute PU region; `encEndIntraSearch` marks the mode the search actually
+  selected (the second-pass winner) and assigns ranks by RD cost.
+- **Trace format:** each CU carries `intra_candidates` — a list of
+  `IntraCandidate` records (`intra_mode`, `sad`, `satd`, `bits`, `lambda`,
+  `rd_cost`, `candidate_rank`, `selected_flag`, `prediction` block).
+- **GUI:** the Search inspector tab gains an "Intra search" table below the
+  RDO candidate table. Rows show Mode / SATD / SAD / Bits / RD Cost with the
+  SELECTED mode highlighted; clicking a row renders that mode's predicted
+  block in a preview pane.
+- Only present in encoder traces; decoder traces leave `intra_candidates`
+  empty.
 
 ---
 
@@ -2433,7 +2452,7 @@ This Git requirement applies to all development milestones and to both Python an
 
 # 49. Implementation Status
 
-All 9 milestones are complete. 49+ git commits. 175 tests, all passing.
+All 9 milestones are complete. 75+ git commits. 268 tests, all passing.
 
 ## Milestone Summary
 
@@ -2494,6 +2513,7 @@ All 9 milestones are complete. 49+ git commits. 175 tests, all passing.
 - [x] C++ TraceWriter (Header, PictureData, CTUData, CUData, PUData, TUData, MVData, ModeCandidate)
 - [x] C++ TraceCollector (decoder: CU/PU/TU tree, coefficients, recon samples from getPicYuvRec)
 - [x] C++ EncTraceCollector (encoder: original samples from getPicYuvOrg, mode candidates)
+- [x] C++ IntraCandidate (encoder: per-mode intra SATD/bits/cost + predicted block, spec §17)
 - [x] Coefficient extraction using block position (x,y) relative to CTU origin for correct buffer offset
 - [x] Python TraceReader (lazy loading, zstd/raw msgpack auto-detection)
 - [x] Python trace schema with full model <-> trace round-trip
@@ -2518,6 +2538,7 @@ All 9 milestones are complete. 49+ git commits. 175 tests, all passing.
 - [x] Reconstruction (per-block Y/Cb/Cr crop from decoded YUV)
 - [x] References (L0/L1 reference picture display, block highlight via MV offset)
 - [x] Search (encoder mode candidates table with RD cost/bits/distortion/SATD/SAD, BEST highlight)
+- [x] Search intra search history (full 35-mode SATD/bits/cost table, SELECTED highlight, per-mode prediction block preview on click, spec §17)
 - [x] Statistics (QP/mode/depth distribution tables)
 - [x] Raw (hex dump of NAL unit RBSP payload)
 

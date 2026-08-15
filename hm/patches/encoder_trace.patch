@@ -1,9 +1,9 @@
 # HM Encoder Trace Patch (HM-18.0)
 #
 # Instruments the HM-18.0 encoder to emit encoder-only trace data:
-# mode candidates, RD costs, original samples.
+# mode candidates, RD costs, original samples, and the intra search history.
 #
-# Implemented (see hm/trace/EncTraceCollector.cpp + TEncCu.cpp hooks):
+# Implemented (see hm/trace/EncTraceCollector.cpp + TEncCu.cpp/TEncSearch.cpp hooks):
 #
 #   TEncCu::compressCtu()               — encBeginCTU()/encEndCTU() around
 #                                         the per-CTU RDO search (candidate
@@ -13,6 +13,14 @@
 #   TEncCu::xCheckRDCostInter()         — recordEncCandidate("Inter")
 #   TEncCu::xCheckRDCostIntra()         — recordEncCandidate("Intra")
 #   TEncCu::xCheckIntraPCM()            — recordEncCandidate("PCM")
+#   TEncSearch::estIntraPredLumaQT()    — intra search visualization (§17):
+#                                         encBeginIntraSearch() before the
+#                                         first-pass SATD loop, recordIntraMode()
+#                                         per mode (mode, SATD/SAD, bits, cost,
+#                                         predicted block), encEndIntraSearch()
+#                                         after the second pass marks the
+#                                         selected mode. Result attached to each
+#                                         leaf CU as intra_candidates.
 #
 # Each record captures: candidate type, partition mode, intra mode, ref idx,
 # quarter-pel MV, bits, distortion, lambda, RD cost. All records for one CTU
@@ -28,7 +36,6 @@
 #
 # Planned (not yet implemented):
 #   TEncSearch::xMotionEstimation()  — per-position motion-search history
-#   TEncSearch::xSearchEstimateIntra — per-mode intra SATD history
 #   TComTrQuant::transformNxN / rateDistOptQuant — RDOQ decisions
 #
 # Apply:
@@ -38,4 +45,5 @@
 #
 # Per spec §42 the encoder trace is the last flow; the RDO candidate capture
 # above is the part needed for the Search/RDO view (spec §16).
+#
 

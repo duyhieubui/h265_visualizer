@@ -106,6 +106,27 @@ struct ModeCandidate {
         rd_cost(0.0), candidate_rank(0), selected_flag(false) {}
 };
 
+// Intra candidate record (encoder trace): one row per intra mode evaluated in
+// the first-pass intra search (spec §17). Captured at the SATD-estimation loop
+// in TEncSearch::estIntraPredLumaQT. sad/satd are the first-pass distortion
+// (SATD via Hadamard when the transform is not bypassed, SAD otherwise).
+// prediction holds the predicted luma block for this mode so the GUI can
+// render a candidate's prediction when selected.
+struct IntraCandidate {
+    int intra_mode;
+    int sad;
+    int satd;
+    int bits;
+    double rd_lambda;
+    double rd_cost;
+    int candidate_rank;
+    bool selected_flag;
+    std::vector<int16_t> prediction;   // luma prediction block (row-major)
+
+    IntraCandidate() : intra_mode(-1), sad(0), satd(0), bits(0),
+        rd_lambda(0.0), rd_cost(0.0), candidate_rank(0), selected_flag(false) {}
+};
+
 struct CUData {
     int x, y, width, height;
     int depth;
@@ -117,6 +138,7 @@ struct CUData {
     std::vector<TUData> tus;
     std::vector<CUData> children;
     std::vector<ModeCandidate> mode_candidates;
+    std::vector<IntraCandidate> intra_candidates;
     // Original samples (encoder trace)
     std::vector<int16_t> original_y;
     std::vector<int16_t> original_cb;

@@ -347,13 +347,25 @@ For inter PUs:
 
 ### Search
 
-Available only when an HM encoder trace is loaded. Displays a table of
-all recorded mode-decision candidates for the selected CU:
+Available only when an HM encoder trace is loaded. Two tables:
+
+**RDO candidates** — all recorded mode-decision candidates for the selected CU:
 
 | Candidate | Partition | Bits | Distortion | SATD | SAD | RD Cost | Status |
 |-----------|-----------|------|------------|------|-----|---------|--------|
 
 The best/selected candidate is highlighted in green with "BEST".
+
+**Intra search** — the full 35-mode intra prediction search history for the
+selected CU (spec §17). Each row is one of the 35 luma intra modes with its
+first-pass SATD (and SAD when available), estimated mode bits, and RD cost:
+
+| Mode | SATD | SAD | Bits | RD Cost | Status |
+|------|------|-----|------|---------|--------|
+
+The mode the search actually selected is highlighted in green with
+"SELECTED". Click a row to preview that mode's predicted block (rendered as a
+grayscale image below the table).
 
 When no encoder trace is available, shows:
 "No encoder trace data — requires HM encoder trace"

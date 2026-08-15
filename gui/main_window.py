@@ -422,10 +422,7 @@ class MainWindow(QMainWindow):
             self.syntax_panel.show_cu(block)
             self._show_prediction_for_cu(block)
             self._show_transform_for_cu(block)
-            if block.mode_candidates:
-                self.search_panel.show_candidates(block.mode_candidates)
-            else:
-                self.search_panel.show_empty()
+            self._show_search_for_cu(block)
             self.reconstruction_panel.show_block(bx, by, bw, bh)
         elif isinstance(block, PU):
             self.syntax_panel.show_pu(block)
@@ -453,10 +450,7 @@ class MainWindow(QMainWindow):
                     block, qp=cu.qp, pred_mode=cu.pred_mode, bit_depth=bit_depth
                 )
                 self._show_prediction_for_cu(cu, tu=block)
-                if cu.mode_candidates:
-                    self.search_panel.show_candidates(cu.mode_candidates)
-                else:
-                    self.search_panel.show_empty()
+                self._show_search_for_cu(cu)
             else:
                 self.transform_panel.show_tu(block)
                 self.coefficient_panel.show_tu(block)
@@ -464,6 +458,14 @@ class MainWindow(QMainWindow):
                 self.reference_panel.show_empty()
                 self.search_panel.show_empty()
             self.reconstruction_panel.show_block(bx, by, bw, bh)
+
+    def _show_search_for_cu(self, cu: CU) -> None:
+        """Show the RDO candidate and intra-search tables for a CU."""
+        if cu.mode_candidates or cu.intra_candidates:
+            self.search_panel.show_candidates(cu.mode_candidates)
+            self.search_panel.show_intra_candidates(cu.intra_candidates)
+        else:
+            self.search_panel.show_empty()
 
     def _show_prediction_for_cu(self, cu: CU, tu: TU | None = None) -> None:
         if cu.pus:

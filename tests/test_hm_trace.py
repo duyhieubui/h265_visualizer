@@ -8,6 +8,7 @@ import pytest
 from backend.dummy_hierarchy import generate_dummy_picture
 from backend.hm_trace import (
     SCHEMA_VERSION,
+    IntraCandidate,
     ModeCandidate,
     assemble_reconstruction_planes,
     ctu_to_trace_dict,
@@ -328,6 +329,54 @@ class TestModeCandidate:
         assert mc2.mv is not None
         assert mc2.mv.x_qpel == 12
         assert mc2.ref_idx == 1
+
+
+class TestIntraCandidate:
+    def test_roundtrip(self):
+        ic = IntraCandidate(
+            intra_mode=26,
+            sad=0,
+            satd=12791,
+            bits=34,
+            rd_lambda=2.0,
+            rd_cost=14633.0,
+            candidate_rank=0,
+            selected_flag=True,
+            prediction=np.arange(64, dtype=np.int16).reshape(8, 8),
+        )
+        d = ic.to_trace_dict()
+        assert d["intra_mode"] == 26
+        assert d["satd"] == 12791
+        assert d["selected_flag"] is True
+
+        ic2 = IntraCandidate.from_trace_dict(d)
+        assert ic2.intra_mode == 26
+        assert ic2.satd == 12791
+        assert ic2.bits == 34
+        assert ic2.selected_flag is True
+        assert ic2.candidate_rank == 0
+        assert ic2.prediction is not None
+        assert ic2.prediction.shape == (8, 8)
+
+    def test_cu_with_intra_candidates_roundtrip(self):
+        cu = CU(x=0, y=0, width=8, height=8, depth=2, pred_mode="INTRA")
+        cu.intra_candidates.append(
+            IntraCandidate(
+                intra_mode=0, satd=18932, bits=26, rd_cost=20342.0,
+                prediction=np.full((8, 8), 100, dtype=np.int16),
+            )
+        )
+        d = cu_to_trace_dict(cu)
+        assert len(d["intra_candidates"]) == 1
+
+        cu2 = trace_dict_to_cu(d)
+        assert len(cu2.intra_candidates) == 1
+        assert cu2.intra_candidates[0].intra_mode == 0
+        assert cu2.intra_candidates[0].prediction.shape == (8, 8)
+
+    def test_source_is_encoder(self):
+        ic = IntraCandidate(intra_mode=1)
+        assert ic.source == DataSource.ENCODER_TRACE
 
 
 class TestBackendAbstraction:

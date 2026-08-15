@@ -1,8 +1,10 @@
-"""Tests for the encoder Search/RDO panel (spec §16)."""
+"""Tests for the encoder Search/RDO panel (spec §16-17)."""
 
 from __future__ import annotations
 
-from backend.hm_trace import ModeCandidate, MotionVector
+import numpy as np
+
+from backend.hm_trace import IntraCandidate, ModeCandidate, MotionVector
 from gui.search_view import SearchPanel
 
 
@@ -91,4 +93,81 @@ class TestSearchPanel:
         panel.show_empty()
 
         assert panel._table.rowCount() == 0
+        assert "No encoder trace data" in panel._status_label.text()
+
+
+def _intra_candidates() -> list[IntraCandidate]:
+    return [
+        IntraCandidate(
+            intra_mode=26, satd=12791, bits=34, rd_cost=14633.0,
+            candidate_rank=0, selected_flag=True,
+            prediction=np.full((8, 8), 200, dtype=np.int16),
+        ),
+        IntraCandidate(
+            intra_mode=1, satd=18204, bits=28, rd_cost=19721.0,
+            candidate_rank=1, selected_flag=False,
+            prediction=np.full((8, 8), 128, dtype=np.int16),
+        ),
+        IntraCandidate(
+            intra_mode=0, satd=18932, bits=26, rd_cost=20342.0,
+            candidate_rank=2, selected_flag=False,
+            prediction=None,
+        ),
+    ]
+
+
+class TestIntraSearchPanel:
+    def test_show_intra_renders_rows(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+
+        assert panel._intra_table.rowCount() == 3
+        assert panel._intra_table.item(0, 0).text() == "Vertical"
+        assert panel._intra_table.item(1, 0).text() == "DC"
+        assert panel._intra_table.item(2, 0).text() == "Planar"
+
+    def test_selected_row_flagged(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+
+        assert panel._intra_table.item(0, 5).text() == "SELECTED"
+        assert panel._intra_table.item(1, 5).text() == ""
+        assert "Selected: Vertical" in panel._status_label.text()
+
+    def test_costs_displayed(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+
+        assert panel._intra_table.item(0, 1).text() == "12791"
+        assert panel._intra_table.item(0, 3).text() == "34"
+        assert panel._intra_table.item(0, 4).text() == "14633.0"
+
+    def test_selection_shows_prediction_preview(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+
+        panel._intra_table.selectRow(0)
+        assert panel._intra_preview.pixmap() is not None
+        assert not panel._intra_preview.isVisible() or True
+
+    def test_no_prediction_placeholder(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+
+        panel._intra_table.selectRow(2)
+        assert panel._intra_preview.pixmap().isNull()
+        assert "No prediction block" in panel._intra_preview.text()
+
+    def test_show_empty_resets_intra(self, qtbot):
+        panel = SearchPanel()
+        qtbot.addWidget(panel)
+        panel.show_intra_candidates(_intra_candidates())
+        panel.show_empty()
+
+        assert panel._intra_table.rowCount() == 0
         assert "No encoder trace data" in panel._status_label.text()

@@ -282,8 +282,29 @@ static void encode_mode_candidate(MsgpackBuffer& buf, const ModeCandidate& mc) {
     buf.write_str("selected_flag");     buf.write_bool(mc.selected_flag);
 }
 
+// Encode IntraCandidate as a msgpack map
+static void encode_intra_candidate(MsgpackBuffer& buf, const IntraCandidate& ic) {
+    buf.write_map_header(9);
+    buf.write_str("intra_mode");        buf.write_i32(ic.intra_mode);
+    buf.write_str("sad");               buf.write_i32(ic.sad);
+    buf.write_str("satd");              buf.write_i32(ic.satd);
+    buf.write_str("bits");              buf.write_i32(ic.bits);
+    buf.write_str("lambda");            buf.write_f64(ic.rd_lambda);
+    buf.write_str("rd_cost");           buf.write_f64(ic.rd_cost);
+    buf.write_str("candidate_rank");    buf.write_i32(ic.candidate_rank);
+    buf.write_str("selected_flag");     buf.write_bool(ic.selected_flag);
+    // Prediction block: infer square side from data size so the Python reader
+    // reconstructs the luma block shape. Empty prediction serializes as nil.
+    buf.write_str("prediction");
+    if (ic.prediction.empty()) { buf.write_nil(); }
+    else {
+        int side = (int)std::sqrt((double)ic.prediction.size());
+        encode_array_i16(buf, ic.prediction, {side, side});
+    }
+}
+
 static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
-    buf.write_map_header(16);
+    buf.write_map_header(17);
     buf.write_str("x");           buf.write_i32(cu.x);
     buf.write_str("y");           buf.write_i32(cu.y);
     buf.write_str("width");       buf.write_i32(cu.width);
@@ -309,6 +330,10 @@ static void encode_cu(MsgpackBuffer& buf, const CUData& cu) {
     buf.write_array_header(cu.mode_candidates.size());
     for (size_t i = 0; i < cu.mode_candidates.size(); i++)
         encode_mode_candidate(buf, cu.mode_candidates[i]);
+    buf.write_str("intra_candidates");
+    buf.write_array_header(cu.intra_candidates.size());
+    for (size_t i = 0; i < cu.intra_candidates.size(); i++)
+        encode_intra_candidate(buf, cu.intra_candidates[i]);
     buf.write_str("original_y");   encode_array_i16(buf, cu.original_y, {(int)cu.height, (int)cu.width});
     buf.write_str("original_cb");  encode_array_i16(buf, cu.original_cb, {(int)(cu.height>>1), (int)(cu.width>>1)});
     buf.write_str("original_cr");  encode_array_i16(buf, cu.original_cr, {(int)(cu.height>>1), (int)(cu.width>>1)});

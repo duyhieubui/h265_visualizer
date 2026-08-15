@@ -4,6 +4,7 @@
 // Converts TComDataCU internals into ModeCandidate records.
 
 #include "TraceWriter.h"
+#include "EncTraceCollector.h"
 #include "TComDataCU.h"
 #include "TComSlice.h"
 #include "TComPic.h"
@@ -14,9 +15,131 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <cmath>
 #include <ctime>
 
 namespace trace {
+
+// ---- Intra search capture (spec §17) ----
+//
+// estIntraPredLumaQT evaluates every intra mode with a cheap SATD-based cost
+// in its first pass. The stash below stores one candidate per mode, keyed by
+// the absolute region the search covered, so collectEncCU can attach the full
+// 35-mode table (plus each mode's predicted block) to the matching CU.
+namespace {
+
+struct IntraRegion {
+    Int x, y, width, height;
+    std::vector<IntraCandidate> candidates;
+    Int curIntraMode;
+    Int curSad;
+    Int curSatd;
+    Int curBits;
+    Double curLambda;
+    Double curCost;
+};
+
+std::vector<IntraRegion> g_intraRegions;
+bool g_intraCaptureActive = false;
+size_t g_intraCurRegion = 0; // index into g_intraRegions, valid while active
+
+} // namespace
+
+void encBeginIntraSearch(Int x, Int y, Int width, Int height) {
+    if (width <= 0 || height <= 0) {
+        g_intraCaptureActive = false;
+        return;
+    }
+    // Replace any previous search for the exact same region.
+    for (size_t i = 0; i < g_intraRegions.size(); i++) {
+        const IntraRegion& r = g_intraRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height) {
+            g_intraRegions[i].candidates.clear();
+            g_intraCurRegion = i;
+            g_intraCaptureActive = true;
+            return;
+        }
+    }
+    IntraRegion r;
+    r.x = x; r.y = y; r.width = width; r.height = height;
+    g_intraRegions.push_back(r);
+    g_intraCurRegion = g_intraRegions.size() - 1;
+    g_intraCaptureActive = true;
+}
+
+void recordIntraMode(Int intraMode, Int sad, Int satd, Int bits,
+                     Double lambda, Double cost,
+                     const Pel* pred, Int stride, Int predWidth, Int predHeight) {
+    if (!g_intraCaptureActive || g_intraCurRegion >= g_intraRegions.size()) return;
+    IntraRegion& reg = g_intraRegions[g_intraCurRegion];
+    IntraCandidate c;
+    c.intra_mode = intraMode;
+    c.sad = sad;
+    c.satd = satd;
+    c.bits = bits;
+    c.rd_lambda = lambda;
+    c.rd_cost = cost;
+    if (pred && predWidth > 0 && predHeight > 0) {
+        c.prediction.reserve((size_t)predWidth * (size_t)predHeight);
+        for (Int row = 0; row < predHeight; row++) {
+            const Pel* srcRow = pred + (size_t)row * stride;
+            for (Int col = 0; col < predWidth; col++) {
+                c.prediction.push_back(static_cast<int16_t>(srcRow[col]));
+            }
+        }
+    }
+    reg.candidates.push_back(c);
+}
+
+void encEndIntraSearch(Int selectedMode) {
+    if (!g_intraCaptureActive || g_intraCurRegion >= g_intraRegions.size()) return;
+    IntraRegion& reg = g_intraRegions[g_intraCurRegion];
+    g_intraCaptureActive = false;
+
+    if (reg.candidates.empty()) return;
+
+    // Mark the actually-selected mode (second-pass winner), fall back to the
+    // cheapest first-pass candidate if the winner was never recorded (e.g.
+    // MPM-only paths). Ranks follow first-pass RD cost.
+    bool anySelected = false;
+    for (size_t i = 0; i < reg.candidates.size(); i++) {
+        if (reg.candidates[i].intra_mode == selectedMode) {
+            reg.candidates[i].selected_flag = true;
+            anySelected = true;
+            break;
+        }
+    }
+    if (!anySelected) {
+        size_t best = 0;
+        for (size_t i = 1; i < reg.candidates.size(); i++) {
+            if (reg.candidates[i].rd_cost < reg.candidates[best].rd_cost) best = i;
+        }
+        reg.candidates[best].selected_flag = true;
+    }
+
+    std::vector<IntraCandidate> sorted = reg.candidates;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const IntraCandidate& a, const IntraCandidate& b) {
+        return a.rd_cost < b.rd_cost;
+    });
+    for (size_t i = 0; i < sorted.size(); i++) {
+        for (size_t j = 0; j < reg.candidates.size(); j++) {
+            if (reg.candidates[j].intra_mode == sorted[i].intra_mode) {
+                reg.candidates[j].candidate_rank = (int)i;
+                break;
+            }
+        }
+    }
+}
+
+std::vector<IntraCandidate> intraCandidatesForRegion(Int x, Int y, Int width, Int height) {
+    for (size_t i = 0; i < g_intraRegions.size(); i++) {
+        const IntraRegion& r = g_intraRegions[i];
+        if (r.x == x && r.y == y && r.width == width && r.height == height) {
+            return r.candidates;
+        }
+    }
+    return std::vector<IntraCandidate>();
+}
 
 static std::string partSizeToString(PartSize ps) {
     switch (ps) {
@@ -176,11 +299,15 @@ static Bool g_encCaptureActive = false;
 void encBeginCTU() {
     g_encCaptureActive = true;
     g_encCandidates.clear();
+    g_intraRegions.clear();
+    g_intraCaptureActive = false;
 }
 
 void encEndCTU() {
     g_encCaptureActive = false;
     g_encCandidates.clear();
+    g_intraRegions.clear();
+    g_intraCaptureActive = false;
 }
 
 void recordEncCandidate(TComDataCU* pcCU, const std::string& candidateType, Double lambda) {
@@ -284,6 +411,10 @@ CUData collectEncCU(TComDataCU* pCtu, UInt uiAbsPartIdx, UInt uiDepth, TComPic* 
     if (cu.mode_candidates.empty()) {
         cu.mode_candidates.push_back(collectBestMode(pCtu, uiAbsPartIdx, uiDepth));
     }
+
+    // Intra search history for this region (spec §17): the full 35-mode
+    // first-pass table with per-mode SATD/bits/cost and predicted blocks.
+    cu.intra_candidates = intraCandidatesForRegion(cu.x, cu.y, cu.width, cu.height);
 
     // Check for children (split)
     Bool bSplit = pCtu->getDepth(uiAbsPartIdx) > uiDepth;

@@ -10,7 +10,7 @@ from model.tu import TU
 from model.data_source import DataSource
 
 if TYPE_CHECKING:
-    from backend.hm_trace import ModeCandidate
+    from backend.hm_trace import IntraCandidate, ModeCandidate
 
 
 @dataclass
@@ -33,6 +33,7 @@ class CU:
     children: list["CU"] = field(default_factory=list)
 
     mode_candidates: list["ModeCandidate"] = field(default_factory=list)
+    intra_candidates: list["IntraCandidate"] = field(default_factory=list)
 
     original_y: np.ndarray | None = None
     original_cb: np.ndarray | None = None
