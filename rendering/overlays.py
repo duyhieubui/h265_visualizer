@@ -184,3 +184,80 @@ def _fill_cu_mv(canvas: np.ndarray, cu: CU, max_mag: float) -> None:
 
     for child in cu.children:
         _fill_cu_mv(canvas, child, max_mag)
+
+
+def render_rdoq_map(picture: Picture) -> np.ndarray:
+    """Generate an RDOQ decisions heatmap (H, W, 3) uint8 array.
+
+    Colors CUs by their RDOQ quantization result (encoder trace):
+      - black: no RDOQ record (block had no residual / not quantized)
+      - red:   RDOQ applied with surviving coefficients (nnz > 0)
+      - yellow: RDOQ applied but all coefficients zeroed (nnz == 0)
+      - green:  quantized without RDOQ
+    Luma (component 0) drives the color.
+    """
+    h, w = picture.height, picture.width
+    canvas = np.zeros((h, w, 3), dtype=np.uint8)
+
+    for ctu in picture.ctus:
+        for cu in ctu.cus:
+            _fill_cu_rdoq(canvas, cu)
+
+    return canvas
+
+
+def _fill_cu_rdoq(canvas: np.ndarray, cu: CU) -> None:
+    luma = [rd for rd in cu.rdoq_data if rd.component == 0]
+    if luma:
+        rd = luma[0]
+        if rd.rdoq_applied:
+            color = [255, 0, 0] if rd.nnz > 0 else [255, 255, 0]
+        else:
+            color = [0, 255, 0]
+        canvas[cu.y : cu.y + cu.height, cu.x : cu.x + cu.width] = color
+    elif cu.children:
+        pass  # non-leaf CU: let children paint
+    else:
+        canvas[cu.y : cu.y + cu.height, cu.x : cu.x + cu.width] = [0, 0, 0]
+
+    for child in cu.children:
+        _fill_cu_rdoq(canvas, child)
+
+
+def collect_motion_trajectories(picture: Picture) -> list[dict]:
+    """Collect motion-search trajectories from an encoder trace.
+
+    Returns a list of dicts, one per inter CU with a motion_candidates list:
+        {x, y, width, height, ref_list, points: [(mvx_px, mvy_px, cost, stage, selected)]}
+    MVs are in pixel (not quarter-pel) units, relative to the CU center, so
+    callers can draw the search trajectory on the frame.
+    """
+    trajectories: list[dict] = []
+
+    def walk(cus):
+        for cu in cus:
+            if cu.motion_candidates:
+                luma = [c for c in cu.motion_candidates if c.ref_list == 0]
+                if luma:
+                    trajectories.append({
+                        "x": cu.x,
+                        "y": cu.y,
+                        "width": cu.width,
+                        "height": cu.height,
+                        "ref_list": 0,
+                        "points": [
+                            {
+                                "x_px": c.mv.x_pixels if c.mv else 0.0,
+                                "y_px": c.mv.y_pixels if c.mv else 0.0,
+                                "cost": c.cost,
+                                "stage": c.stage,
+                                "selected": c.selected_flag,
+                            }
+                            for c in luma
+                        ],
+                    })
+            walk(cu.children)
+
+    for ctu in picture.ctus:
+        walk(ctu.cus)
+    return trajectories

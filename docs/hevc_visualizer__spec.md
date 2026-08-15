@@ -404,6 +404,12 @@ Implemented features:
 - prediction-mode visualization
 - bit-cost map
 - motion-vector map
+- RDOQ decisions map (encoder trace): red = RDOQ applied with surviving
+  coefficients, yellow = RDOQ applied and all coefficients zeroed, green =
+  quantized without RDOQ, black = no RDOQ record
+- motion-search trajectories (encoder trace): per inter CU, the integer TZ
+  search's best-so-far MV points are drawn as a connected polyline from the CU
+  center, with the final fractional MV marked by a red dot
 
 Overlays are drawn via `QPainter` in `FrameScene.drawForeground()` —
 no individual `QWidget` per coding block.
@@ -2486,7 +2492,7 @@ This Git requirement applies to all development milestones and to both Python an
 
 # 49. Implementation Status
 
-All 9 milestones are complete. 79+ git commits. 293 tests, all passing.
+All 9 milestones are complete. 80+ git commits. 302 tests, all passing.
 
 ## Milestone Summary
 
@@ -2508,7 +2514,7 @@ All 9 milestones are complete. 79+ git commits. 293 tests, all passing.
 - [x] PyQt6 main window with resizable panels
 - [x] File menu (Open Bitstream, Open Trace, Open Both, Close, Exit)
 - [x] View menu (all overlay modes)
-- [x] Overlay toolbar (NONE/CTU/CU/PU/TU + 5 heatmap modes + MV toggle)
+- [x] Overlay toolbar (NONE/CTU/CU/PU/TU + 7 heatmap/map modes + MV toggle)
 - [x] Zoom controls in sub-toolbar above frame view (Zoom +/Zoom -/Zoom Fit + `+`/`-`/`0` keys)
 - [x] Picture aligned to top-left of viewport
 - [x] Frame navigator toolbar (First/Prev/Next/Last + frame spinbox + Go to POC)
@@ -2564,6 +2570,8 @@ All 9 milestones are complete. 79+ git commits. 293 tests, all passing.
 - [x] Prediction mode map
 - [x] Bit cost map
 - [x] Motion vector map
+- [x] RDOQ decisions map (encoder trace: RDOQ applied + surviving/zeroed coeffs)
+- [x] Motion-search trajectory overlay (integer search path + final fractional MV)
 - [x] Block selection highlight
 
 ### Inspector Tabs

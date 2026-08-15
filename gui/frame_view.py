@@ -34,6 +34,8 @@ class OverlayMode(Enum):
     PRED_MODE_MAP = auto()
     BIT_COST_MAP = auto()
     MV_MAP = auto()
+    RDOQ_MAP = auto()
+    MOTION_SEARCH = auto()
 
 
 _OVERLAY_COLORS = {
@@ -49,6 +51,7 @@ _HEATMAP_MODES = {
     OverlayMode.PRED_MODE_MAP,
     OverlayMode.BIT_COST_MAP,
     OverlayMode.MV_MAP,
+    OverlayMode.RDOQ_MAP,
 }
 
 _SELECTION_PEN = QPen(QColor(255, 0, 0, 255), 2)
@@ -124,6 +127,7 @@ class FrameScene(QGraphicsScene):
             render_pred_mode_map,
             render_bit_cost_map,
             render_mv_map,
+            render_rdoq_map,
         )
 
         if self._overlay_mode == OverlayMode.QP_HEATMAP:
@@ -134,6 +138,8 @@ class FrameScene(QGraphicsScene):
             heatmap = render_bit_cost_map(self._picture)
         elif self._overlay_mode == OverlayMode.MV_MAP:
             heatmap = render_mv_map(self._picture)
+        elif self._overlay_mode == OverlayMode.RDOQ_MAP:
+            heatmap = render_rdoq_map(self._picture)
         else:
             heatmap = render_pred_mode_map(self._picture)
 
@@ -147,7 +153,9 @@ class FrameScene(QGraphicsScene):
         if self._picture is None:
             return
 
-        if self._overlay_mode not in _HEATMAP_MODES and self._overlay_mode != OverlayMode.NONE:
+        if self._overlay_mode == OverlayMode.MOTION_SEARCH:
+            self._draw_motion_search_trajectories(painter)
+        elif self._overlay_mode not in _HEATMAP_MODES and self._overlay_mode != OverlayMode.NONE:
             self._draw_overlays(painter)
 
         if self._show_motion_vectors:
@@ -246,6 +254,50 @@ class FrameScene(QGraphicsScene):
             poly.append(QPointF(ex, ey))
             poly.append(QPointF(ex + arrow_len * np.cos(a2), ey + arrow_len * np.sin(a2)))
             painter.drawPolyline(poly)
+
+    def _draw_motion_search_trajectories(self, painter: QPainter) -> None:
+        """Draw each inter CU's motion-search trajectory (encoder trace).
+
+        Integer-search best-so-far points are connected by a polyline from the
+        CU center; the final fractional MV is marked with a filled dot.
+        """
+        from rendering.overlays import collect_motion_trajectories
+
+        trajectories = collect_motion_trajectories(self._picture)
+
+        path_pen = QPen(QColor(0, 255, 255, 220), 1)
+        point_pen = QPen(QColor(255, 255, 0, 255), 2)
+        final_brush = QBrush(QColor(255, 0, 0, 255))
+
+        for traj in trajectories:
+            cx = traj["x"] + traj["width"] / 2
+            cy = traj["y"] + traj["height"] / 2
+
+            # Draw the integer search path (stage 0 points, in capture order).
+            pts = [p for p in traj["points"] if p["stage"] == 0]
+            if len(pts) >= 2:
+                painter.setPen(path_pen)
+                path = QPolygonF()
+                for p in pts:
+                    path.append(QPointF(cx + p["x_px"], cy + p["y_px"]))
+                painter.drawPolyline(path)
+
+            # Draw all integer points.
+            painter.setPen(point_pen)
+            for p in pts:
+                painter.drawPoint(
+                    int(cx + p["x_px"]), int(cy + p["y_px"])
+                )
+
+            # Final fractional MV: filled red dot.
+            for p in traj["points"]:
+                if p["selected"]:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(final_brush)
+                    painter.drawEllipse(
+                        QPointF(cx + p["x_px"], cy + p["y_px"]), 2.0, 2.0
+                    )
+                    break
 
 
 class FrameView(QGraphicsView):

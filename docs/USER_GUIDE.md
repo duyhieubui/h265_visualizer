@@ -258,6 +258,8 @@ separate sub-toolbar above the frame view):
 | PRED_MODE_MAP | Intra/inter prediction mode map |
 | BIT_COST_MAP | Bit cost per block |
 | MV_MAP | Motion vector magnitude map |
+| RDOQ_MAP | RDOQ decisions (encoder trace): red = RDOQ applied with surviving coeffs, yellow = RDOQ applied and all coeffs zeroed, green = quantized without RDOQ, black = no RDOQ record |
+| MOTION_SEARCH | Motion-search trajectory (encoder trace): per inter CU, the integer TZ search's best-so-far MV points connected as a polyline from the CU center, final fractional MV as a red dot |
 
 ### Motion Vectors
 

@@ -254,6 +254,8 @@ class MainWindow(QMainWindow):
             OverlayMode.PRED_MODE_MAP,
             OverlayMode.BIT_COST_MAP,
             OverlayMode.MV_MAP,
+            OverlayMode.RDOQ_MAP,
+            OverlayMode.MOTION_SEARCH,
         ]:
             act = QAction(mode.name, self)
             act.setCheckable(True)

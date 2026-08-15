@@ -241,9 +241,17 @@ class TestHeatmapOverlays:
             OverlayMode.DEPTH_HEATMAP,
             OverlayMode.PRED_MODE_MAP,
             OverlayMode.BIT_COST_MAP,
+            OverlayMode.RDOQ_MAP,
+            OverlayMode.MOTION_SEARCH,
         ]:
             main_window._set_overlay(mode)
             assert main_window._overlay_mode == mode
+
+    def test_rdoq_map_mode_exists(self):
+        assert hasattr(OverlayMode, "RDOQ_MAP")
+
+    def test_motion_search_mode_exists(self):
+        assert hasattr(OverlayMode, "MOTION_SEARCH")
 
 
 class TestReconstructionPanel:
