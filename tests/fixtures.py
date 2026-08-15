@@ -33,6 +33,11 @@ FIXTURE_HEVC_PFrames = FIXTURE_DIR / "test_64x64_5frames_pframes.hevc"
 FIXTURE_YUV_PFrames_DEC = FIXTURE_DIR / "test_64x64_5frames_pframes_dec.yuv"
 FIXTURE_TRACE_HM_DEC_PFRAMES = FIXTURE_DIR / "test_64x64_5frames_pframes_dec.hmtrace"
 FIXTURE_ENC_CFG_PFRAMES = FIXTURE_DIR / "encoder_pframes.cfg"
+FIXTURE_YUV_BFRAMES = FIXTURE_DIR / "test_64x64_8frames_bframes.yuv"
+FIXTURE_HEVC_BFrames = FIXTURE_DIR / "test_64x64_8frames_bframes.hevc"
+FIXTURE_TRACE_HM_DEC_BFRAMES = FIXTURE_DIR / "test_64x64_8frames_bframes_dec.hmtrace"
+FIXTURE_ENC_TRACE_BFRAMES = FIXTURE_DIR / "test_64x64_8frames_bframes_enc.hmtrace"
+FIXTURE_ENC_CFG_BFRAMES = FIXTURE_DIR / "encoder_bframes.cfg"
 
 WIDTH = 64
 HEIGHT = 64
@@ -147,6 +152,13 @@ def generate_all() -> dict[str, Path]:
             paths_dict["dec_trace_pframes"] = FIXTURE_TRACE_HM_DEC_PFRAMES
         if FIXTURE_ENC_TRACE_PFRAMES.exists():
             paths_dict["enc_trace_pframes"] = FIXTURE_ENC_TRACE_PFRAMES
+    bf = generate_bframe_bitstream()
+    if bf is not None:
+        paths_dict["hevc_bframes"] = bf
+        if FIXTURE_TRACE_HM_DEC_BFRAMES.exists():
+            paths_dict["dec_trace_bframes"] = FIXTURE_TRACE_HM_DEC_BFRAMES
+        if FIXTURE_ENC_TRACE_BFRAMES.exists():
+            paths_dict["enc_trace_bframes"] = FIXTURE_ENC_TRACE_BFRAMES
     return paths_dict
 
 
@@ -286,6 +298,162 @@ def _write_pframe_cfg() -> Path:
         "### DO NOT DELETE THE EMPTY LINE BELOW ###\n"
     )
     return cfg_path
+
+
+def generate_bframe_yuv() -> Path:
+    """Generate a 64x64, 9-frame YUV with translational motion for B-frame testing.
+
+    A bright moving square slides left-to-right so B-frames see real bi-
+    directional motion between the I and P reference frames.
+    """
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+    data = bytearray()
+    square = 16
+    for f in range(9):
+        y = np.full((HEIGHT, WIDTH), 16, dtype=np.uint8)
+        cb = np.full((HEIGHT // 2, WIDTH // 2), 128, dtype=np.uint8)
+        cr = np.full((HEIGHT // 2, WIDTH // 2), 128, dtype=np.uint8)
+
+        sx = (f * 8) % (WIDTH - square)
+        y[0:square, sx : sx + square] = 200
+        y[square : 2 * square, sx : sx + square] = 160
+
+        data.extend(y.tobytes())
+        data.extend(cb.tobytes())
+        data.extend(cr.tobytes())
+
+    FIXTURE_YUV_BFRAMES.write_bytes(bytes(data))
+    return FIXTURE_YUV_BFRAMES
+
+
+def _write_bframe_cfg() -> Path:
+    """Write an encoder config with a low-delay B-frame GOP (GOPSize=8)."""
+    cfg_path = FIXTURE_ENC_CFG_BFRAMES
+    cfg_path.write_text(
+        "#======== Profile ================\n"
+        "Profile                       : main\n"
+        "#======== Unit definition ================\n"
+        "MaxCUWidth                    : 64\n"
+        "MaxCUHeight                   : 64\n"
+        "MaxPartitionDepth             : 4\n"
+        "QuadtreeTULog2MaxSize         : 5\n"
+        "QuadtreeTULog2MinSize         : 2\n"
+        "QuadtreeTUMaxDepthInter       : 3\n"
+        "QuadtreeTUMaxDepthIntra       : 3\n"
+        "#======== Coding Structure =============\n"
+        "IntraPeriod                   : -1\n"
+        "DecodingRefreshType           : 1\n"
+        "GOPSize                       : 8\n"
+        "ReWriteParamSetsFlag          : 1\n"
+        "LambdaFromQpEnable            : 0\n"
+        "#        Type POC QPoffset QPOffsetModelOff QPOffsetModelScale CbQPoffset CrQPoffset QPfactor tcOffsetDiv2 betaOffsetDiv2 temporal_id #ref_pics_active #ref_pics reference pictures predict\n"
+        "Frame1:  B    1   5       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -9 -17 -25       0\n"
+        "Frame2:  B    2   4       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -2 -10 -18       1      -1       5         1 1 1 0 1\n"
+        "Frame3:  B    3   5       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -3 -11 -19       1      -1       5         0 1 1 1 1\n"
+        "Frame4:  B    4   4       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -4 -12 -20       1      -1       5         0 1 1 1 1\n"
+        "Frame5:  B    5   5       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -5 -13 -21       1      -1       5         0 1 1 1 1\n"
+        "Frame6:  B    6   4       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -6 -14 -22       1      -1       5         0 1 1 1 1\n"
+        "Frame7:  B    7   5       -6.5                      0.2590         0          0          1.0      0            0               0           4                4         -1 -7 -15 -23       1      -1       5         0 1 1 1 1\n"
+        "Frame8:  B    8   1        0.0                      0.0            0          0          1.0      0            0               0           4                4         -1 -8 -16 -24       1      -1       5         0 1 1 1 1\n"
+        "#=========== Motion Search =============\n"
+        "FastSearch                    : 1\n"
+        "SearchRange                   : 64\n"
+        "BipredSearchRange             : 4\n"
+        "HadamardME                    : 1\n"
+        "FEN                           : 1\n"
+        "FDM                           : 1\n"
+        "#======== Quantization =============\n"
+        "QP                            : 32\n"
+        "RDOQ                          : 1\n"
+        "RDOQTS                        : 1\n"
+        "TransformSkip                 : 1\n"
+        "TransformSkipFast             : 1\n"
+        "#=========== Misc. ============\n"
+        "InternalBitDepth              : 8\n"
+        "#=========== Coding Tools =================\n"
+        "SAO                           : 1\n"
+        "AMP                           : 1\n"
+        "SAOLcuBoundary                : 0\n"
+        "#============ Slices ================\n"
+        "SliceMode                     : 0\n"
+        "SliceArgument                 : 1500\n"
+        "LFCrossSliceBoundaryFlag      : 1\n"
+        "#============ PCM ================\n"
+        "PCMEnabledFlag                : 0\n"
+        "#============ Tiles ================\n"
+        "TileUniformSpacing            : 0\n"
+        "NumTileColumnsMinus1          : 0\n"
+        "NumTileRowsMinus1             : 0\n"
+        "LFCrossTileBoundaryFlag       : 1\n"
+        "#============ WaveFront ================\n"
+        "WaveFrontSynchro              : 0\n"
+        "#=========== Quantization Matrix =================\n"
+        "ScalingList                   : 0\n"
+        "#============ Lossless ================\n"
+        "TransquantBypassEnable        : 0\n"
+        "CUTransquantBypassFlagForce   : 0\n"
+        "### DO NOT ADD ANYTHING BELOW THIS LINE ###\n"
+        "### DO NOT DELETE THE EMPTY LINE BELOW ###\n"
+    )
+    return cfg_path
+
+
+def generate_bframe_bitstream() -> Path | None:
+    """Encode the B-frame YUV with a low-delay hierarchical B GOP.
+
+    Returns the path to the real HEVC bitstream, or None if HM is not built.
+    """
+    FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+    if not FIXTURE_YUV_BFRAMES.exists():
+        generate_bframe_yuv()
+
+    try:
+        from backend.hm_paths import get_encoder_path, get_decoder_path, get_hm_environment
+        enc_exe = get_encoder_path()
+        dec_exe = get_decoder_path()
+    except FileNotFoundError:
+        return None
+
+    import subprocess
+
+    env = get_hm_environment()
+    cfg = _write_bframe_cfg()
+
+    try:
+        subprocess.run(
+            [
+                str(enc_exe), "-c", str(cfg),
+                "-i", str(FIXTURE_YUV_BFRAMES),
+                "-b", str(FIXTURE_HEVC_BFrames),
+                "-o", str(FIXTURE_DIR / "test_64x64_9frames_bframes_recon.yuv"),
+                "--SourceWidth=64", "--SourceHeight=64",
+                "--FramesToBeEncoded=9", "--FrameRate=25",
+                f"--TraceOutput={FIXTURE_ENC_TRACE_BFRAMES}",
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+
+        subprocess.run(
+            [
+                str(dec_exe),
+                "-b", str(FIXTURE_HEVC_BFrames),
+                "-o", str(FIXTURE_DIR / "test_64x64_9frames_bframes_trace.yuv"),
+                f"--TraceOutput={FIXTURE_TRACE_HM_DEC_BFRAMES}",
+            ],
+            cwd=str(paths.PROJECT_ROOT),
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+    except Exception:
+        return None
+
+    return FIXTURE_HEVC_BFrames
 
 
 def generate_hm_bitstream() -> Path | None:

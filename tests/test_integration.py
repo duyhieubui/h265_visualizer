@@ -30,6 +30,9 @@ from tests.fixtures import (
     FIXTURE_HEVC_PFrames,
     FIXTURE_YUV_PFrames_DEC,
     FIXTURE_TRACE_HM_DEC_PFRAMES,
+    FIXTURE_HEVC_BFrames,
+    FIXTURE_TRACE_HM_DEC_BFRAMES,
+    FIXTURE_ENC_TRACE_BFRAMES,
     HEIGHT,
     WIDTH,
     FRAMES,
@@ -1252,4 +1255,129 @@ class TestRealHMDecoderTraceInterPrediction:
                                     f"PU/TU prediction mismatch at TU ({tu.x},{tu.y})"
                                 )
                                 checked += 1
+        assert checked > 0
+
+
+@hm_available
+class TestRealHMBframes:
+    """Integration: B-frame bitstream + encoder/decoder traces.
+
+    Validates bi-directional prediction, L0/L1 motion vectors, and the
+    encoder-only search captures (MVP, motion search) on B slices.
+    """
+
+    def test_bframe_fixture_exists(self):
+        if not FIXTURE_HEVC_BFrames.exists():
+            pytest.skip("B-frame bitstream not available")
+        assert FIXTURE_HEVC_BFrames.stat().st_size > 0
+
+    def test_bframe_decode(self):
+        if not FIXTURE_HEVC_BFrames.exists():
+            pytest.skip("B-frame bitstream not available")
+        from backend.hm_decoder import HMDecoderBackend
+        backend = HMDecoderBackend()
+        backend.open(FIXTURE_HEVC_BFrames)
+        if backend is None:
+            pytest.skip("HM decoder not available")
+        assert backend.picture_count() > 0
+        backend.close()
+
+    def test_bframe_enc_trace_has_b_slices(self):
+        """Encoder trace should contain B-slice pictures."""
+        if not FIXTURE_ENC_TRACE_BFRAMES.exists():
+            pytest.skip("B-frame encoder trace not available")
+        from backend.trace_reader import TraceReader
+        with TraceReader(FIXTURE_ENC_TRACE_BFRAMES) as reader:
+            types = set()
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                types.add(raw.get("slice_type"))
+        assert "B" in types
+
+    def test_bframe_enc_trace_inter_data(self):
+        """B pictures should carry inter CUs with MVP and motion-search data."""
+        if not FIXTURE_ENC_TRACE_BFRAMES.exists():
+            pytest.skip("B-frame encoder trace not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        def walk(cus):
+            for cu in cus:
+                yield cu
+                yield from walk(cu.children)
+
+        seen_mvp = 0
+        seen_motion = 0
+        with TraceReader(FIXTURE_ENC_TRACE_BFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.ENCODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in walk(ctu.cus):
+                        if cu.pred_mode == "INTER":
+                            if cu.mvp_candidates:
+                                seen_mvp += 1
+                            if cu.motion_candidates:
+                                seen_motion += 1
+        assert seen_mvp > 0
+        assert seen_motion > 0
+
+    def test_bframe_dec_trace_bi_pred(self):
+        """Decoder trace should contain bi-predicted PUs (L0+L1)."""
+        if not FIXTURE_TRACE_HM_DEC_BFRAMES.exists():
+            pytest.skip("B-frame decoder trace not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        def walk(cus):
+            for cu in cus:
+                yield cu
+                yield from walk(cu.children)
+
+        bi = 0
+        uni = 0
+        with TraceReader(FIXTURE_TRACE_HM_DEC_BFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in walk(ctu.cus):
+                        for pu in cu.pus:
+                            if pu.inter_dir == 3:
+                                bi += 1
+                            elif pu.inter_dir in (1, 2):
+                                uni += 1
+        assert bi > 0, "expected bi-predicted PUs in B-frame trace"
+        assert uni > 0
+
+    def test_bframe_bi_pred_has_l0_l1_mv(self):
+        """Bi-predicted PUs should have both L0 and L1 motion vectors."""
+        if not FIXTURE_TRACE_HM_DEC_BFRAMES.exists():
+            pytest.skip("B-frame decoder trace not available")
+        from backend.trace_reader import TraceReader
+        from backend.hm_trace import trace_dict_to_picture
+        from model.data_source import DataSource
+
+        def walk(cus):
+            for cu in cus:
+                yield cu
+                yield from walk(cu.children)
+
+        checked = 0
+        with TraceReader(FIXTURE_TRACE_HM_DEC_BFRAMES) as reader:
+            for i in range(reader.picture_count):
+                raw = reader.load_picture(i)
+                pic = trace_dict_to_picture(raw, DataSource.DECODER_TRACE)
+                for ctu in pic.ctus:
+                    for cu in walk(ctu.cus):
+                        for pu in cu.pus:
+                            if pu.inter_dir != 3:
+                                continue
+                            assert pu.mv_l0 is not None
+                            assert pu.mv_l1 is not None
+                            assert pu.ref_idx_l0 is not None
+                            assert pu.ref_idx_l1 is not None
+                            checked += 1
         assert checked > 0
